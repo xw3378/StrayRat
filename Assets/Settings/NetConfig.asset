@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e6c1301a2c86a4558b18d6ded029cbed, type: 3}
+  m_Name: NetConfig
+  m_EditorClassIdentifier: 
+  port: 7777
+  maxPlayers: 3
+  gameId: stray-rat
+  startMode: 0
+  playerPrefab: {fileID: 4882263026542623827, guid: a47caffd04f4a472489454350a69eeed, type: 3}
+  rigidbodyPlayerPrefab: {fileID: 8649544904005577343, guid: 66c6d0aa24eb04af99ae67914be963d8, type: 3}
+  playerMovement: 0
+  characterRoster: {fileID: 0}
+  scoreboardPrefab: {fileID: 0}
+  spawnablePrefabs: []
+  defaultAddress: 127.0.0.1
+  autoConnectDelay: 0.5

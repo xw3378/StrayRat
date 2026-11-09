@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d7bcb8edcfa5d4fd2b10a466221394f3, type: 3}
+  m_Name: CharacterRoster
+  m_EditorClassIdentifier: 
+  characters:
+  - displayName: Red
+    color: {r: 0.85, g: 0.25, b: 0.25, a: 1}
+    visualPrefab: {fileID: 0}
+  - displayName: Blue
+    color: {r: 0.25, g: 0.45, b: 0.95, a: 1}
+    visualPrefab: {fileID: 0}
+  - displayName: Green
+    color: {r: 0.25, g: 0.8, b: 0.35, a: 1}
+    visualPrefab: {fileID: 0}
+  - displayName: Yellow
+    color: {r: 0.95, g: 0.8, b: 0.2, a: 1}
+    visualPrefab: {fileID: 0}

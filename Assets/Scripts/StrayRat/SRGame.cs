@@ -1,0 +1,494 @@
+// @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂 → 重生」、鬼魂聊天与报点、判定胜负并自动重开。
+// @calls SRRole SRRat SRCat SRCheese SRMover SRHud
+// @tune GhostSeconds:float:3-40:被抓后当鬼魂的时间（秒），同时也是猫「双杀」的时间窗
+// @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
+// @tune HostPlaysCat:bool::房主是否当猫（默认 false，房主是 Rat A，方便单人先跑通）
+
+using System.Collections;
+using System.Collections.Generic;
+using MPBlocks.Core;
+using Unity.Netcode;
+using UnityEngine;
+
+namespace StrayRat
+{
+    /// <summary>
+    /// 回合的权威。所有「谁赢、谁被抓、谁几分」都只在这里改，客户端只读。
+    ///
+    /// 胜负只有两条，对应设计文档的 Challenge 一栏：
+    /// - <b>三块奶酪被收完 → 老鼠方赢</b>（这是两只老鼠的共享目标，谁收的最后一瓶不重要）；
+    /// - <b>两只老鼠同时是鬼魂 → 猫赢</b>（猫靠「抓死老鼠」获胜，而不是靠得分）。
+    ///
+    /// 老鼠之间的竞争不改变胜负，只决定回合结算时「谁收得最多」——
+    /// 所以 HUD 在回合结束前不显示个人分数，只显示共享的奶酪总数。
+    ///
+    /// 鬼魂是这套规则的核心：被抓的老鼠不是「消失 2 秒」，而是以鬼魂形态留在场上
+    /// <see cref="ghostSeconds"/> 秒。它能嗅、能拉杆、能看见奶酪、能和队友说话，
+    /// 但收不了奶酪、也再不会被抓 —— 于是它变成一个侦察兵，而不是一个被罚站的人。
+    /// </summary>
+    [DisallowMultipleComponent]
+    public sealed class SRGame : NetworkBehaviour
+    {
+        public const int WinnerNone = 0;
+        public const int WinnerRats = 1;
+        public const int WinnerCat = 2;
+
+        [Header("Stray Rat")]
+        [Tooltip("被抓后当鬼魂的时间（秒）。也是猫「双杀」必须抓住的时间窗。")]
+        [SerializeField] private float ghostSeconds = 12f;
+
+        [Tooltip("回合结束后多久自动重开（秒）。")]
+        [SerializeField] private float restartSeconds = 8f;
+
+        [Tooltip("勾上则房主当猫；默认房主是 Rat A，方便一个人先跑通流程。")]
+        [SerializeField] private bool hostPlaysCat;
+
+        [Tooltip("收奶酪时播放的音效。可留空。")]
+        [SerializeField] private AudioClip cheeseClip;
+
+        private readonly NetworkVariable<int> _scoreA = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly NetworkVariable<int> _scoreB = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly NetworkVariable<int> _cheeseLeft = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly NetworkVariable<int> _totalCheese = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly NetworkVariable<bool> _ended = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly NetworkVariable<int> _winner = new NetworkVariable<int>(
+            WinnerNone, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly Dictionary<ulong, Coroutine> _ghostTimers = new Dictionary<ulong, Coroutine>();
+        private PlayerSpawnPoint[] _spawns;
+        private float _startedAt;
+
+        public static SRGame Instance { get; private set; }
+
+        public int ScoreA => _scoreA.Value;
+        public int ScoreB => _scoreB.Value;
+        public int CheeseLeft => _cheeseLeft.Value;
+        public int TotalCheese => _totalCheese.Value;
+        public bool Ended => _ended.Value;
+        public int Winner => _winner.Value;
+        public float RestartSeconds => restartSeconds;
+        public float GhostSeconds => ghostSeconds;
+
+        private void Awake() => Instance = this;
+
+        public override void OnNetworkSpawn()
+        {
+            if (!IsServer) return;
+
+            _startedAt = Time.time;
+            CacheSpawns();
+
+            int total = FindObjectsOfType<SRCheese>().Length;
+            _totalCheese.Value = total;
+            _cheeseLeft.Value = total;
+
+            NetworkManager.OnClientDisconnectCallback += HandleClientDisconnected;
+            StartCoroutine(AssignRolesLoop());
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            if (Instance == this) Instance = null;
+            if (NetworkManager != null && NetworkManager.IsServer)
+            {
+                NetworkManager.OnClientDisconnectCallback -= HandleClientDisconnected;
+            }
+        }
+
+        // ── 角色分配 ───────────────────────────────────────────────────
+        private IEnumerator AssignRolesLoop()
+        {
+            while (IsSpawned)
+            {
+                yield return new WaitForSeconds(0.6f);
+                AssignMissingRoles();
+            }
+        }
+
+        private void AssignMissingRoles()
+        {
+            if (!IsServer) return;
+
+            var clients = new List<ulong>(NetworkManager.ConnectedClientsIds);
+            clients.Sort();
+
+            var players = new List<SRRole>();
+            foreach (ulong id in clients)
+            {
+                var client = NetworkManager.ConnectedClients[id];
+                if (client.PlayerObject == null) continue;
+
+                var role = client.PlayerObject.GetComponent<SRRole>();
+                if (role != null) players.Add(role);
+            }
+
+            var taken = new HashSet<int>();
+            foreach (SRRole role in players)
+            {
+                if (role.HasRole) taken.Add(role.Role);
+            }
+
+            int[] order = hostPlaysCat
+                ? new[] { SRRole.RoleCat, SRRole.RoleRatA, SRRole.RoleRatB }
+                : new[] { SRRole.RoleRatA, SRRole.RoleRatB, SRRole.RoleCat };
+
+            foreach (SRRole role in players)
+            {
+                if (role.HasRole) continue;
+
+                int chosen = SRRole.RoleNone;
+                foreach (int candidate in order)
+                {
+                    if (!taken.Contains(candidate))
+                    {
+                        chosen = candidate;
+                        break;
+                    }
+                }
+
+                if (chosen == SRRole.RoleNone) continue;
+
+                taken.Add(chosen);
+                role.SetServerRole(chosen);
+                role.ServerResetStamina();
+
+                Debug.Log("[SR] 分配角色 clientId=" + role.OwnerClientId + " → " + role.RoleLabel);
+
+                ServerTeleportPlayer(role, SpawnFor(chosen));
+            }
+        }
+
+        // ── 收奶酪 ─────────────────────────────────────────────────────
+        /// <summary>服务器：一块奶酪被收走。所有判定已完成，这里只负责记账。</summary>
+        public void ServerCheeseCollected(SRCheese cheese, ulong ratClientId)
+        {
+            if (!IsServer || _ended.Value || cheese == null || cheese.Collected) return;
+
+            int role = RoleOf(ratClientId);
+            if (role != SRRole.RoleRatA && role != SRRole.RoleRatB) return;
+
+            cheese.SetServerCollected(true);
+
+            // 个人计数只在结算时公布 —— 场上只共享「还剩几块」。
+            if (role == SRRole.RoleRatA) _scoreA.Value++;
+            else _scoreB.Value++;
+
+            _cheeseLeft.Value = Mathf.Max(0, _cheeseLeft.Value - 1);
+
+            CheeseCollectedClientRpc(cheese.transform.position, ratClientId, role);
+            Debug.Log("[SR] 收走奶酪 by " + role + "，剩余 " + _cheeseLeft.Value);
+
+            // 三块都收完 = 老鼠方的共享目标达成，跟谁收的多无关。
+            if (_cheeseLeft.Value > 0) return;
+            ServerEnd(WinnerRats);
+        }
+
+        // ── 抓老鼠 ─────────────────────────────────────────────────────
+        /// <summary>服务器：猫抓住了这只老鼠 → 它变成鬼魂。</summary>
+        public void ServerCatchRat(SRRole rat, ulong catClientId)
+        {
+            if (!IsServer || _ended.Value || rat == null || !rat.IsSpawned) return;
+            if (!rat.IsRat || rat.Caught) return;
+
+            rat.SetServerCaught(true);
+            RatCaughtClientRpc(rat.transform.position, rat.OwnerClientId, catClientId, ghostSeconds);
+            Debug.Log("[SR] 抓住 " + rat.RoleLabel + " by cat → 鬼魂 " + ghostSeconds + "s");
+
+            if (_ghostTimers.TryGetValue(rat.OwnerClientId, out Coroutine running) && running != null)
+            {
+                StopCoroutine(running);
+            }
+
+            _ghostTimers[rat.OwnerClientId] = StartCoroutine(GhostThenRespawn(rat));
+
+            // 两只同时是鬼魂 = 猫把两只都抓住了。
+            if (AllRatsGhost()) ServerEnd(WinnerCat);
+        }
+
+        private bool AllRatsGhost()
+        {
+            int rats = 0;
+            int ghosts = 0;
+
+            foreach (SRRole role in FindObjectsOfType<SRRole>())
+            {
+                if (role == null || !role.IsRat) continue;
+                rats++;
+                if (role.Caught) ghosts++;
+            }
+
+            return rats > 0 && ghosts >= rats;
+        }
+
+        private IEnumerator GhostThenRespawn(SRRole rat)
+        {
+            yield return new WaitForSeconds(Mathf.Max(0.5f, ghostSeconds));
+
+            if (!IsServer || rat == null || !rat.IsSpawned || _ended.Value) yield break;
+
+            rat.SetServerCaught(false);
+            ServerTeleportPlayer(rat, SpawnFor(rat.Role));
+
+            RatRespawnedClientRpc(rat.OwnerClientId);
+            Debug.Log("[SR] " + rat.RoleLabel + " 已重生");
+        }
+
+        // ── 鬼魂的两件事：说话、报点 ───────────────────────────────────
+        /// <summary>
+        /// 客户端：鬼魂发一条消息。服务器会再验一次「发送者现在是不是鬼魂」——
+        /// 否则活着的玩家改个客户端就能一直说话，这条规则就形同虚设。
+        /// </summary>
+        public void SubmitGhostMessage(string text)
+        {
+            if (!IsSpawned || string.IsNullOrEmpty(text)) return;
+
+            text = text.Trim();
+            if (text.Length == 0) return;
+            if (text.Length > 90) text = text.Substring(0, 90);
+
+            if (IsServer) ServerGhostMessage(NetworkManager.LocalClientId, text);
+            else RequestGhostMessageServerRpc(text);
+        }
+
+        [ServerRpc(RequireOwnership = false)]
+        private void RequestGhostMessageServerRpc(string text, ServerRpcParams rpcParams = default)
+        {
+            ServerGhostMessage(rpcParams.Receive.SenderClientId, text);
+        }
+
+        private void ServerGhostMessage(ulong senderId, string text)
+        {
+            if (!IsServer || _ended.Value) return;
+
+            SRRole sender = RoleObjectOf(senderId);
+            if (sender == null || !sender.IsGhost) return;   // 只有死掉的老鼠能说话
+
+            GhostMessageClientRpc(sender.RoleLabel, text);
+        }
+
+        /// <summary>客户端：鬼魂按下标记键，把自己最近的奶酪位置告诉活着的老鼠。</summary>
+        public void MarkNearestCheese()
+        {
+            if (!IsSpawned) return;
+
+            if (IsServer) ServerMarkNearestCheese(NetworkManager.LocalClientId);
+            else RequestMarkServerRpc();
+        }
+
+        [ServerRpc(RequireOwnership = false)]
+        private void RequestMarkServerRpc(ServerRpcParams rpcParams = default)
+        {
+            ServerMarkNearestCheese(rpcParams.Receive.SenderClientId);
+        }
+
+        private void ServerMarkNearestCheese(ulong senderId)
+        {
+            if (!IsServer || _ended.Value) return;
+
+            SRRole sender = RoleObjectOf(senderId);
+            if (sender == null || !sender.IsGhost) return;
+
+            // 服务器按自己的坐标找，客户端连「哪块奶酪」都不能指定。
+            SRCheese best = null;
+            float bestDistance = float.MaxValue;
+            foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
+            {
+                if (cheese == null || cheese.Collected) continue;
+                float d = Vector3.Distance(cheese.transform.position, sender.transform.position);
+                if (d >= bestDistance) continue;
+                bestDistance = d;
+                best = cheese;
+            }
+
+            if (best == null) return;
+
+            GhostMarkClientRpc(best.transform.position, sender.RoleLabel);
+        }
+
+        // ── 回合结束与重开 ─────────────────────────────────────────────
+        private void ServerEnd(int winner)
+        {
+            if (!IsServer || _ended.Value || !IsSpawned) return;
+
+            _ended.Value = true;
+            _winner.Value = winner;
+
+            RoundEndedClientRpc(winner);
+            Debug.Log("[SR] 回合结束，winner=" + winner);
+
+            StartCoroutine(RestartAfter());
+        }
+
+        private IEnumerator RestartAfter()
+        {
+            yield return new WaitForSeconds(Mathf.Max(1f, restartSeconds));
+            ServerRestart();
+        }
+
+        /// <summary>服务器：把整局重置回起跑线。角色不变。</summary>
+        public void ServerRestart()
+        {
+            if (!IsServer) return;
+
+            foreach (var running in _ghostTimers.Values)
+            {
+                if (running != null) StopCoroutine(running);
+            }
+            _ghostTimers.Clear();
+
+            foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
+            {
+                if (cheese != null) cheese.SetServerCollected(false);
+            }
+
+            _scoreA.Value = 0;
+            _scoreB.Value = 0;
+            _cheeseLeft.Value = _totalCheese.Value;
+            _winner.Value = WinnerNone;
+            _ended.Value = false;
+            _startedAt = Time.time;
+
+            foreach (SRRole role in FindObjectsOfType<SRRole>())
+            {
+                if (role == null || !role.HasRole) continue;
+                role.SetServerCaught(false);
+                role.ServerResetStamina();
+                ServerTeleportPlayer(role, SpawnFor(role.Role));
+            }
+
+            RoundStartedClientRpc();
+            Debug.Log("[SR] 回合重开");
+        }
+
+        // ── 工具 ───────────────────────────────────────────────────────
+        private int RoleOf(ulong clientId)
+        {
+            SRRole role = RoleObjectOf(clientId);
+            return role != null ? role.Role : SRRole.RoleNone;
+        }
+
+        private SRRole RoleObjectOf(ulong clientId)
+        {
+            if (!NetworkManager.ConnectedClients.TryGetValue(clientId, out var client)) return null;
+            if (client.PlayerObject == null) return null;
+            return client.PlayerObject.GetComponent<SRRole>();
+        }
+
+        private void CacheSpawns()
+        {
+            _spawns = FindObjectsOfType<PlayerSpawnPoint>(true);
+            if (_spawns == null || _spawns.Length == 0)
+            {
+                _spawns = null;
+                return;
+            }
+
+            System.Array.Sort(_spawns, (a, b) => string.CompareOrdinal(a.name, b.name));
+        }
+
+        private Vector3 SpawnFor(int role)
+        {
+            if (_spawns == null || _spawns.Length == 0) return new Vector3(0f, 0.1f, 0f);
+
+            int index = role == SRRole.RoleRatA ? 0 : role == SRRole.RoleRatB ? 1 : 2;
+            return _spawns[index % _spawns.Length].transform.position;
+        }
+
+        private void ServerTeleportPlayer(SRRole role, Vector3 position)
+        {
+            if (!IsServer || role == null || !IsSpawned) return;
+
+            var parameters = new ClientRpcParams
+            {
+                Send = new ClientRpcSendParams { TargetClientIds = new[] { role.OwnerClientId } },
+            };
+
+            TeleportClientRpc(position, 0f, parameters);
+        }
+
+        private void HandleClientDisconnected(ulong clientId)
+        {
+            if (!IsServer) return;
+
+            // 少一个玩家，回合条件已经不成立了，直接作废重开。
+            if (!_ended.Value && Time.time - _startedAt > 2f) ServerEnd(WinnerNone);
+        }
+
+        // ── 广播（事件） ───────────────────────────────────────────────
+        [ClientRpc]
+        private void TeleportClientRpc(Vector3 position, float yaw, ClientRpcParams rpcParams = default)
+        {
+            var player = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClient?.PlayerObject : null;
+            if (player == null) return;
+
+            var mover = player.GetComponent<SRMover>();
+            if (mover != null) mover.TeleportLocal(position, Quaternion.Euler(0f, yaw, 0f));
+        }
+
+        [ClientRpc]
+        private void CheeseCollectedClientRpc(Vector3 position, ulong ratClientId, int role)
+        {
+            if (cheeseClip != null) AudioSource.PlayClipAtPoint(cheeseClip, position, 0.6f);
+
+            // 别人收的不播报 —— 场上只共享「还剩几块」，谁收的多要到结算才知道。
+            SRHud hud = SRHud.Instance;
+            NetworkManager manager = NetworkManager.Singleton;
+            if (hud != null && manager != null && manager.LocalClientId == ratClientId)
+            {
+                hud.Toast("CHEESE");
+            }
+        }
+
+        [ClientRpc]
+        private void RatCaughtClientRpc(Vector3 position, ulong ratClientId, ulong catClientId, float ghostFor)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.OnRatCaught(ratClientId, ghostFor);
+        }
+
+        [ClientRpc]
+        private void RatRespawnedClientRpc(ulong ratClientId)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.OnRatRespawned(ratClientId);
+        }
+
+        [ClientRpc]
+        private void GhostMessageClientRpc(string senderLabel, string text)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.PushChat(senderLabel, text);
+        }
+
+        [ClientRpc]
+        private void GhostMarkClientRpc(Vector3 cheesePosition, string senderLabel)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.OnGhostMark(cheesePosition, senderLabel);
+        }
+
+        [ClientRpc]
+        private void RoundEndedClientRpc(int winner)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.ShowRoundEnd(winner);
+        }
+
+        [ClientRpc]
+        private void RoundStartedClientRpc()
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.Toast("NEW ROUND");
+        }
+    }
+}

@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: DuskSky
+  m_Shader: {fileID: 4800000, guid: 41c3c5e408c7e48fcaacb74091edff98, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _CloudAmount: 0.55
+    - _HorizonGlow: 1
+    - _SkyLift: 1
+    m_Colors:
+    - _CloudDark: {r: 0.15999997, g: 0.13999996, b: 0.20999995, a: 1}
+    - _CloudWarm: {r: 1, g: 0.6399999, b: 0.43999997, a: 1}
+    - _GroundColor: {r: 0.54, g: 0.41, b: 0.38, a: 1}
+    - _HazeColor: {r: 1, g: 0.7, b: 0.45999992, a: 1}
+    - _HorizonColor: {r: 1, g: 0.6, b: 0.31999996, a: 1}
+    - _MidColor: {r: 0.45999992, g: 0.31999996, b: 0.39999998, a: 1}
+    - _SunColor: {r: 1, g: 0.82, b: 0.58, a: 1}
+    - _SunDir: {r: 0.13378178, g: 0.27563736, b: 0.95190674, a: 0}
+    - _ZenithColor: {r: 0.09999997, g: 0.13999996, b: 0.24999997, a: 1}
+  m_BuildTextureStacks: []

@@ -1,0 +1,39 @@
+# ── Unity 生成物（不是源码，重建即可）
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/MemoryCaptures/
+/Recordings/
+/casesensitivetest/
+
+# ── 打包产物（150MB 的 .app，不进仓库）
+/Build/
+
+# ── IDE / 工程文件
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+.vs/
+.idea/
+.vscode/
+
+# ── 系统垃圾
+.DS_Store
+._*
+Thumbs.db
+
+# ── 超限的原始扫描件：128MB，超过 GitHub 单文件 100MB 硬限制。
+# 工程里真正用的是精简过的 Assets/Art/Block/Tree.obj（约 2MB），这个原始件只在建模阶段用过。
+/Assets/tree.obj

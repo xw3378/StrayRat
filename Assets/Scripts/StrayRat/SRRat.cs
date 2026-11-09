@@ -1,0 +1,274 @@
+// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 排出指向最近奶酪的气味线；跑动时上报脚步声。
+//       死了变成鬼魂后：收不了奶酪，但仍然能 R 嗅、能 Q 报点、能聊天，猫也抓不到它。
+// @calls SRRole SRMover SRGame SRCheese SRCat SRHud
+// @tune PickupRange:float:0.5-4:收奶酪判定距离（米）
+// @tune InteractRange:float:0.5-5:拉杆判定距离（米）
+// @tune SoundInterval:float:0.2-2:脚步声上报间隔（秒），越小猫听得越勤
+// @tune SoundHearRange:float:5-40:猫能听见的范围（米），超出服务器不转发
+// @tune SmellCooldown:float:2-20:嗅觉冷却（秒）
+// @tune SmellSeconds:float:0.5-3:气味线显示时间（秒）
+
+using MPBlocks.Gameplay;
+using Unity.Netcode;
+using UnityEngine;
+
+namespace StrayRat
+{
+    /// <summary>
+    /// 老鼠的行为：收奶酪、排列气味、制造脚步声。
+    ///
+    /// 三件事的权威各不相同，正好对应作业里的三张表：
+    /// - 收奶酪 = Request（客户端申请，服务器校验距离与 collected 状态后才改）
+    /// - 脚步声 = Event（本机上报 → 服务器筛选距离 → 只发给猫）
+    /// - 气味线 = 纯本地表现（不进网络，别人看不到，所以也不占带宽）
+    /// </summary>
+    [DisallowMultipleComponent]
+    public sealed class SRRat : NetworkBehaviour
+    {
+        [Header("Stray Rat")]
+        [Tooltip("收奶酪的判定距离（米）。服务器还会用自己的坐标再算一次。")]
+        [SerializeField] private float pickupRange = 1.4f;
+
+        [Tooltip("拉杆的判定距离（米）。幽灵也能拉杆，这是它「帮队友开门」的方式。")]
+        [SerializeField] private float interactRange = 1.8f;
+
+        [Tooltip("跑动时多久上报一次脚步声（秒）。")]
+        [SerializeField] private float soundInterval = 0.45f;
+
+        [Tooltip("猫能听见的范围（米）。服务器用双方真实坐标判定，客户端说了不算。")]
+        [SerializeField] private float soundHearRange = 18f;
+
+        [Tooltip("嗅觉冷却（秒）。")]
+        [SerializeField] private float smellCooldown = 6f;
+
+        [Tooltip("气味线停留时间（秒）。")]
+        [SerializeField] private float smellSeconds = 1.4f;
+
+        [Tooltip("气味线颜色。")]
+        [SerializeField] private Color scentColor = new Color(1f, 0.92f, 0.35f, 0.9f);
+
+        private SRRole _role;
+
+        private float _soundTimer;
+        private Vector3 _lastFramePosition;
+        private float _readyAtSmell;
+
+        private LineRenderer _scent;
+        private float _scentStart;
+        private float _scentEnd;
+
+        public float SmellCooldownRemaining => Mathf.Max(0f, _readyAtSmell - Time.time);
+        public float SmellCooldownSeconds => smellCooldown;
+        public float PickupRange => pickupRange;
+
+        private void Awake()
+        {
+            _role = GetComponent<SRRole>();
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            _lastFramePosition = transform.position;
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            if (_scent != null) Destroy(_scent.gameObject);
+            _scent = null;
+        }
+
+        private void Update()
+        {
+            if (!IsOwner) return;
+            if (_role == null || !_role.IsRat) return;
+
+            if (Input.GetKeyDown(KeyCode.E)) TryContext();
+            if (Input.GetKeyDown(KeyCode.R)) TrySmell();
+
+            // 鬼魂专属：把最近的奶酪位置报给还活着的那只老鼠（服务器负责找、负责转发）。
+            // 活着的老鼠按 Q 没有任何效果 —— 侦察是死掉才换来的能力。
+            if (_role.IsGhost && Input.GetKeyDown(KeyCode.Q))
+            {
+                SRGame game = SRGame.Instance;
+                if (game != null) game.MarkNearestCheese();
+            }
+
+            ReportFootsteps();
+            UpdateScent();
+        }
+
+        // ── E：近处有拉杆就拉拉杆，否则收奶酪 ────────────────────────────
+        private void TryContext()
+        {
+            Interactable nearestLever = null;
+            float leverDistance = interactRange;
+            foreach (Interactable candidate in FindObjectsOfType<Interactable>())
+            {
+                float d = Vector3.Distance(candidate.transform.position, transform.position);
+                if (d <= leverDistance)
+                {
+                    leverDistance = d;
+                    nearestLever = candidate;
+                }
+            }
+
+            SRCheese nearestCheese = FindNearestCheese(out float cheeseDistance);
+
+            // 拉杆更近就先拉拉杆：门后的奶酪要靠两个人一起开门才拿得到。
+            if (nearestLever != null && (nearestCheese == null || leverDistance < cheeseDistance))
+            {
+                nearestLever.Request();
+                return;
+            }
+
+            if (nearestCheese == null || cheeseDistance > pickupRange) return;
+            if (_role.Caught) return;
+
+            RequestCheeseServerRpc(nearestCheese.NetworkObjectId);
+        }
+
+        private SRCheese FindNearestCheese(out float distance)
+        {
+            SRCheese best = null;
+            distance = float.MaxValue;
+
+            foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
+            {
+                if (cheese.Collected) continue;
+                float d = Vector3.Distance(cheese.transform.position, transform.position);
+                if (d >= distance) continue;
+                distance = d;
+                best = cheese;
+            }
+
+            return best;
+        }
+
+        [ServerRpc]
+        private void RequestCheeseServerRpc(ulong cheeseObjectId, ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (!_role.IsRat || _role.Caught) return;
+
+            if (!NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(cheeseObjectId, out var networkObject))
+            {
+                Debug.LogWarning("[SR] 收奶酪失败：找不到 objectId=" + cheeseObjectId);
+                return;
+            }
+
+            SRCheese cheese = networkObject.GetComponent<SRCheese>();
+            if (cheese == null || cheese.Collected) return;
+
+            // 服务器用自己的坐标复算距离，客户端只是「提出申请」。
+            float distance = Vector3.Distance(cheese.transform.position, transform.position);
+            if (distance > pickupRange * 1.5f)
+            {
+                Debug.Log("[SR] 收奶酪被拒：距离 " + distance.ToString("F2") + "m 超出判定");
+                return;
+            }
+
+            SRGame game = SRGame.Instance;
+            if (game != null) game.ServerCheeseCollected(cheese, rpcParams.Receive.SenderClientId);
+        }
+
+        // ── 脚步声：本机上报，服务器决定猫听不听得到 ────────────────────
+        private void ReportFootsteps()
+        {
+            if (_role.Caught) return;
+
+            // 用「这一帧真的移动了多远」判速度，而不是 SRMover.CurrentSpeed ——
+            // 后者是配置出来的基础移速（恒等于 4.2），拿它做判断会让站着不动也一直出声。
+            float step = Vector3.Distance(transform.position, _lastFramePosition);
+            _lastFramePosition = transform.position;
+
+            if (step > 3f) return; // 被瞬移回出生点，不算脚步
+
+            float actualSpeed = Time.deltaTime > 0.00001f ? step / Time.deltaTime : 0f;
+            if (actualSpeed < 0.6f) return;
+
+            _soundTimer += Time.deltaTime;
+            if (_soundTimer < soundInterval) return;
+            _soundTimer = 0f;
+
+            // 冲刺时发出更响的一声：快，但把自己暴露得更明显。
+            float loudness = _role.Sprinting ? 1f : 0.55f;
+            ReportSoundServerRpc(loudness);
+        }
+
+        [ServerRpc]
+        private void ReportSoundServerRpc(float loudness, ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (!_role.IsRat || _role.Caught) return;
+
+            SRCat cat = SRCat.FindCat();
+            if (cat == null) return;
+
+            // 位置用服务器的副本，客户端传什么都没用。
+            Vector3 position = transform.position;
+            if (Vector3.Distance(cat.transform.position, position) > soundHearRange) return;
+
+            cat.NotifySound(position, Mathf.Clamp01(loudness));
+        }
+
+        // ── R：气味线，只在自己屏幕上 ───────────────────────────────────
+        private void TrySmell()
+        {
+            if (Time.time < _readyAtSmell) return;
+
+            SRCheese target = FindNearestCheese(out float distance);
+            if (target == null) return;
+
+            _readyAtSmell = Time.time + smellCooldown;
+            _scentStart = Time.time;
+            _scentEnd = Time.time + smellSeconds;
+
+            if (_scent == null)
+            {
+                var go = new GameObject("ScentTrail");
+                go.transform.SetParent(null);
+                _scent = go.AddComponent<LineRenderer>();
+                _scent.material = new Material(Shader.Find("Sprites/Default"));
+                _scent.widthMultiplier = 0.10f;
+                _scent.numCapVertices = 4;
+                _scent.useWorldSpace = true;
+                _scent.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _scent.receiveShadows = false;
+                _scent.positionCount = 20;
+            }
+
+            _scent.gameObject.SetActive(true);
+        }
+
+        private void UpdateScent()
+        {
+            if (_scent == null || !_scent.gameObject.activeSelf) return;
+
+            float life = Mathf.InverseLerp(_scentStart, _scentEnd, Time.time);
+            if (life >= 1f)
+            {
+                _scent.gameObject.SetActive(false);
+                return;
+            }
+
+            SRCheese target = FindNearestCheese(out _);
+            Vector3 from = transform.position + Vector3.up * 0.35f;
+            Vector3 to = target != null ? target.transform.position + Vector3.up * 0.12f : from + transform.forward * 3f;
+
+            int count = _scent.positionCount;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)(count - 1);
+                Vector3 p = Vector3.Lerp(from, to, t);
+                p.y += Mathf.Sin(t * Mathf.PI) * 0.25f;
+                p.x += Mathf.Sin(t * 7f + Time.time * 3f) * 0.06f;
+                _scent.SetPosition(i, p);
+            }
+
+            float alpha = Mathf.Lerp(scentColor.a, 0f, life);
+            _scent.startColor = new Color(scentColor.r, scentColor.g, scentColor.b, alpha);
+            _scent.endColor = new Color(scentColor.r, scentColor.g, scentColor.b, alpha * 0.15f);
+            _scent.widthMultiplier = Mathf.Lerp(0.10f, 0.02f, life);
+        }
+    }
+}

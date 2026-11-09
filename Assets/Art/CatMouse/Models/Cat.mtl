@@ -1,0 +1,15 @@
+# converted from Cat walk.glb
+newmtl CatMat0
+Ka 1 1 1
+Kd 1 1 1
+d 1
+illum 1
+map_Kd ../Textures/Cat_albedo.jpeg
+
+newmtl CatMat1
+Ka 1 1 1
+Kd 1 1 1
+d 1
+illum 1
+map_Kd ../Textures/Cat_albedo.png
+
