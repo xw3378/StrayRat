@@ -252,7 +252,8 @@ namespace StrayRat
             }
 
             SRCheese target = FindNearestCheese(out _);
-            Vector3 from = transform.position + Vector3.up * 0.35f;
+            Vector3 from = transform.position + transform.forward * 2f;
+            from.y = transform.position.y + 0.05f;
             Vector3 to = target != null ? target.transform.position + Vector3.up * 0.12f : from + transform.forward * 3f;
 
             int count = _scent.positionCount;
