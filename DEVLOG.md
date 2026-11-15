@@ -59,3 +59,23 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: Make the off-lever glow brighter and remove the minimap from the HUD.
 - What changed: Off-state lever glow raised to full orange (`LeverOffGlow` in `SRBuild`, default `glowColor` in `SRLeverGlow`). `SRHud` no longer draws the block minimap (cheese dots, rat dots, building outlines).
 - Result: Verb and win/loss unchanged. Players lose the at-a-glance cheese and teammate positions, so finding cheese now leans on sniff (R) and ghost marks (Q) — more pressure on exploring.
+
+## Interaction 004 — Single-player cat bot, lever layout by mode
+
+- Date: 2026-11-16
+- Who asked: student
+- Request: In single player, add a cat bot that paces back and forth and chases the rat once it sees it (adapted from GameTwo's NbCat). Keep the levers beside the door in single player; in multiplayer with two rats, move them to the shed's front corners, a bit farther apart.
+- What changed:
+  - New `SRCatBot` (host only, single player only): paces the back alley in front of the vault (x 27 to 60) at 1.4 m/s, sees 10 m in a ~140° cone (2.5 m all around) with walls blocking sight, chases the last-seen spot at 3.0 m/s, gives up after 3.2 s unseen, catches within 1.1 m through the normal `SRGame.ServerCatchRat` path. Meows and shows "THE CAT SAW YOU" when it spots the rat.
+  - `SRHud`: SINGLE PLAYER sets `SRGame.SinglePlayerRequested`; HOST / JOIN clear it.
+  - `SRGame`: turns the bot on only in single player and resets it each round; syncs a lever layout flag so every machine places the levers the same way (beside the door vs. the shed's front corners ~6.2 m apart when two rats are in a multiplayer game).
+  - `SRBuild`: builds the hidden `CatBot` and wires both lever layouts into `SRGame`.
+- Result: Single player now has a loss condition: the bot catching the only rat ends the round as a cat win. Sprinting (3.9 m/s) always outruns the bot, so stamina is the escape. In multiplayer the vault levers are farther apart, so opening the door alone is harder (still possible for a fast rat).
+
+## Interaction 005 — Solid alley crates and dumpsters
+
+- Date: 2026-11-16
+- Who asked: student
+- Request: The cat bot could see the rat through the boxes, and the boxes had no collision.
+- What changed: `SRBlock.BuildProps` now adds a box collider for every back-alley crate and dumpster (dumpster collider reaches the ground). Layout is unchanged.
+- Result: Verb and win/loss unchanged. Crates and dumpsters block movement and the cat bot's line of sight, so they work as hiding spots in the alley.

@@ -1,5 +1,5 @@
 // @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂 → 重生」、鬼魂聊天与报点、判定胜负并自动重开。
-// @calls SRRole SRRat SRCat SRCheese SRMover SRHud
+// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRCatBot
 // @tune GhostSeconds:float:3-40:被抓后当鬼魂的时间（秒），同时也是猫「双杀」的时间窗
 // @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
 // @tune HostPlaysCat:bool::房主是否当猫（默认 false，房主是 Rat A，方便单人先跑通）
@@ -46,6 +46,28 @@ namespace StrayRat
         [Tooltip("收奶酪时播放的音效。可留空。")]
         [SerializeField] private AudioClip cheeseClip;
 
+        [Header("Single player")]
+        [Tooltip("单人模式的猫 bot（场景里默认隐藏，单人开局才打开）。")]
+        [SerializeField] private SRCatBot catBot;
+
+        [Header("Vault levers")]
+        [Tooltip("两根拉杆。位置随模式变：单人 / 只有一只老鼠 = 门前两侧；联机且两只老鼠 = 储物间前面的两个墙角。")]
+        [SerializeField] private Transform leverA;
+        [SerializeField] private Transform leverB;
+        [SerializeField] private Vector3 leverSoloA;
+        [SerializeField] private Vector3 leverSoloB;
+        [SerializeField] private Vector3 leverCoopA;
+        [SerializeField] private Vector3 leverCoopB;
+
+        /// <summary>标题页按「SINGLE PLAYER」时设成 true，按 HOST / JOIN 时设回 false。只在房主机器上读。</summary>
+        public static bool SinglePlayerRequested;
+
+        // 拉杆摆法：false = 门前两侧（单人），true = 两个墙角（联机两鼠）。服务器写，所有机器按它摆。
+        private readonly NetworkVariable<bool> _leversApart = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private bool _singlePlayer;
+
         private readonly NetworkVariable<int> _scoreA = new NetworkVariable<int>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
@@ -78,12 +100,25 @@ namespace StrayRat
         public int Winner => _winner.Value;
         public float RestartSeconds => restartSeconds;
         public float GhostSeconds => ghostSeconds;
+        public bool SinglePlayer => _singlePlayer;
 
         private void Awake() => Instance = this;
 
         public override void OnNetworkSpawn()
         {
+            // 拉杆摆法每台机器都要跟：服务器判距离用它，客户端画面也用它。
+            _leversApart.OnValueChanged += HandleLeversApartChanged;
+            ApplyLeverLayout(_leversApart.Value);
+
             if (!IsServer) return;
+
+            _singlePlayer = SinglePlayerRequested;
+            if (catBot != null)
+            {
+                catBot.gameObject.SetActive(_singlePlayer);
+                if (_singlePlayer) catBot.ResetToStart();
+            }
+            Debug.Log("[SR] 开局模式：" + (_singlePlayer ? "单人（有猫 bot）" : "联机"));
 
             _startedAt = Time.time;
             CacheSpawns();
@@ -99,6 +134,8 @@ namespace StrayRat
         public override void OnNetworkDespawn()
         {
             if (Instance == this) Instance = null;
+            _leversApart.OnValueChanged -= HandleLeversApartChanged;
+            if (catBot != null) catBot.gameObject.SetActive(false);
             if (NetworkManager != null && NetworkManager.IsServer)
             {
                 NetworkManager.OnClientDisconnectCallback -= HandleClientDisconnected;
@@ -112,6 +149,7 @@ namespace StrayRat
             {
                 yield return new WaitForSeconds(0.6f);
                 AssignMissingRoles();
+                ServerRefreshLeverLayout();
             }
         }
 
@@ -366,8 +404,34 @@ namespace StrayRat
                 ServerTeleportPlayer(role, SpawnFor(role.Role));
             }
 
+            if (_singlePlayer && catBot != null) catBot.ResetToStart();
+
             RoundStartedClientRpc();
             Debug.Log("[SR] 回合重开");
+        }
+
+        // ── 储物间拉杆的摆法 ───────────────────────────────────────────
+        /// <summary>服务器：联机且场上有两只老鼠 → 拉杆挪到两个墙角；否则留在门前两侧。</summary>
+        private void ServerRefreshLeverLayout()
+        {
+            if (!IsServer) return;
+
+            int rats = 0;
+            foreach (SRRole role in FindObjectsOfType<SRRole>())
+            {
+                if (role != null && role.IsSpawned && role.IsRat) rats++;
+            }
+
+            bool apart = !_singlePlayer && rats >= 2;
+            if (_leversApart.Value != apart) _leversApart.Value = apart;
+        }
+
+        private void HandleLeversApartChanged(bool previous, bool current) => ApplyLeverLayout(current);
+
+        private void ApplyLeverLayout(bool apart)
+        {
+            if (leverA != null) leverA.position = apart ? leverCoopA : leverSoloA;
+            if (leverB != null) leverB.position = apart ? leverCoopB : leverSoloB;
         }
 
         // ── 工具 ───────────────────────────────────────────────────────

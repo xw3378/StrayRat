@@ -364,6 +364,8 @@ namespace StrayRat
             var single = new Rect(cx - bw - gap * 0.5f, y, bw, bh);
             if (Block(single, "SINGLE PLAYER", size))
             {
+                // 单人：开局会放出猫 bot，拉杆留在门前两侧。
+                SRGame.SinglePlayerRequested = true;
                 _bootstrap.StartServer();
             }
 
@@ -386,6 +388,7 @@ namespace StrayRat
             var host = new Rect(cx - bw - gap * 0.5f, y, bw, bh);
             if (Block(host, "HOST GAME", size))
             {
+                SRGame.SinglePlayerRequested = false;
                 _bootstrap.StartServer();
             }
 
@@ -425,6 +428,7 @@ namespace StrayRat
                 string target = string.IsNullOrEmpty(address) ? "127.0.0.1" : address.Trim();
                 PlayerPrefs.SetString("sr_last_ip", target);
                 PlayerPrefs.Save();
+                SRGame.SinglePlayerRequested = false;
                 bootstrap.StartClient(target);
             }
         }

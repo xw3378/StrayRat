@@ -1270,6 +1270,14 @@ namespace StrayRat.EditorTools
         private static readonly List<Vector3> _treeSpots = new List<Vector3>();
         private static int _openShops, _shutShops, _signIdx;
 
+        private static void AddPropCollider(Transform parent, string name, Vector3 center, Vector3 size)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.position = center;
+            go.AddComponent<BoxCollider>().size = size;
+        }
+
         private static bool InCrossing(float x) => x > CrossX0 - 1f && x < CrossX1 + 1f;
 
         private static bool Free(Vector3 p, float r)
@@ -1282,6 +1290,11 @@ namespace StrayRat.EditorTools
         private static void BuildProps(Transform parent, MatSet m, System.Random rng)
         {
             var kit = new MeshKit();
+
+            // 后巷的木箱和垃圾箱是实心的：挡老鼠、也挡猫的视线（SRCatBot 的视线检查认任何碰撞体）。
+            // 其余街具（长椅、垃圾桶、消防栓……）仍然只是外观。
+            var propCols = new GameObject("PropColliders");
+            propCols.transform.SetParent(parent, false);
 
             for (float x = XMin + 20f; x < XMax - 10f; x += 34f)
             {
@@ -1333,7 +1346,10 @@ namespace StrayRat.EditorTools
             for (float x = XMin + 9f; x < XMax - 6f; x += 21f)
             {
                 if (x > CrossX0 - 2f && x < CrossX1 + 2f) continue;
-                Dumpster(kit, m, new Vector3(x, 0.05f, AlleyNear - 1.4f));
+                var dp = new Vector3(x, 0.05f, AlleyNear - 1.4f);
+                Dumpster(kit, m, dp);
+                // 一直落到地面：车轮下那 10 公分的缝不让老鼠钻，也不让猫从底下看穿。
+                AddPropCollider(propCols.transform, "DumpsterCol", dp + new Vector3(0f, 0.615f, 0f), new Vector3(1.95f, 1.23f, 1.10f));
             }
 
             for (float x = XMin + 14f; x < XMax - 8f; x += 13f)
@@ -1343,6 +1359,7 @@ namespace StrayRat.EditorTools
                 float s = 0.55f + (float)rng.NextDouble() * 0.3f;
                 float az = Mathf.Lerp(AlleyFar + 1.8f, AlleyNear - 1.8f, (float)rng.NextDouble());
                 kit.Box(new Vector3(x, 0.05f + s * 0.5f, az), new Vector3(s, s, s), 1.2f);
+                AddPropCollider(propCols.transform, "CrateCol", new Vector3(x, 0.05f + s * 0.5f, az), new Vector3(s, s, s));
             }
 
             var go = new GameObject("Props");

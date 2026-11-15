@@ -1,5 +1,5 @@
 // @role 一键生成 Stray Rat 的 3 人联机场景与玩家预制体：小街区、合作门、3 块奶酪、出生点、网络对象。
-// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud SRLeverGlow NetBootstrap NetConfig
+// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud SRLeverGlow SRCatBot NetBootstrap NetConfig
 // @tune StreetLength:float:20-60:街景背景沿 Z 方向的长度（米）
 
 using System;
@@ -70,6 +70,10 @@ namespace StrayRat.EditorTools
 
         private const string NomClipPath = "Assets/Art/CatMouse/Audio/nom.mp3";
         private const string RatRunClipPath = "Assets/Art/CatMouse/Audio/rat_running.mp3";
+        private const string MeowClipPath = "Assets/Art/CatMouse/Audio/cat_meow.mp3";
+
+        // 拉杆的两套摆法（BuildVault 算出来，WireGame 写进 SRGame）。
+        private static Vector3 _leverSoloA, _leverSoloB, _leverCoopA, _leverCoopB;
 
         [MenuItem("Stray Rat/Build Scene (3P)", false, 1)]
         public static void Build()
@@ -108,6 +112,7 @@ namespace StrayRat.EditorTools
             GameObject doorObj = BuildVault(wallMat, panelMat, leverMat, out Interactable leverA, out Interactable leverB);
             BuildCheeses(cheeseMat, cheeseSpillMat);
             BuildSpawnPoints();
+            SRCatBot catBot = BuildCatBot(catMat, catEyeMat);
             BuildMenuCamera();
 
             var netObj = BuildNetworkObjects(playerPrefab);
@@ -116,7 +121,7 @@ namespace StrayRat.EditorTools
 
             // 摆放顺序会影响 SerializedObject 的写入，场景对象都建完后再连线。
             WireVault(doorObj, leverA, leverB);
-            WireGame(gameObj);
+            WireGame(gameObj, leverA, leverB, catBot);
 
             ConfigureNetConfig(playerPrefab);
             ConfigurePrefabList(playerPrefab);
@@ -358,11 +363,17 @@ namespace StrayRat.EditorTools
             panel.transform.SetParent(door.transform, true);
             panel.transform.localPosition = new Vector3(0f, 1.6f, 0f);
 
-            // 两根拉杆立在门前、门洞两侧（各贴着一段门墙，离墙面 0.7 米），
-            // 两根都拉亮（2.5 秒内）门才开。
+            // 拉杆有两套摆法，两根都拉亮（2.5 秒内）门才开：
+            // - 单人 / 只有一只老鼠：门前、门洞两侧（各贴着一段门墙，离墙面 0.7 米，相隔 3.4 米）；
+            // - 联机且两只老鼠：储物间正面的两个外墙角（相隔约 6.2 米）。
+            // 场景里先按单人摆，开局后由 SRGame 按模式挪（见 SRGame.ApplyLeverLayout）。
             float leverZ = c.z + half + 0.9f;
-            leverA = BuildLever("Lever_A", new Vector3(c.x - 1.7f, 0f, leverZ), leverMat);
-            leverB = BuildLever("Lever_B", new Vector3(c.x + 1.7f, 0f, leverZ), leverMat);
+            _leverSoloA = SnapToSurface(new Vector3(c.x - 1.7f, 0f, leverZ), 0f);
+            _leverSoloB = SnapToSurface(new Vector3(c.x + 1.7f, 0f, leverZ), 0f);
+            _leverCoopA = SnapToSurface(new Vector3(c.x - half - 0.6f, 0f, c.z + half + 0.6f), 0f);
+            _leverCoopB = SnapToSurface(new Vector3(c.x + half + 0.6f, 0f, c.z + half + 0.6f), 0f);
+            leverA = BuildLever("Lever_A", _leverSoloA, leverMat);
+            leverB = BuildLever("Lever_B", _leverSoloB, leverMat);
 
             return door;
         }
@@ -583,9 +594,71 @@ namespace StrayRat.EditorTools
             so.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static void WireGame(GameObject game)
+        private static void WireGame(GameObject game, Interactable leverA, Interactable leverB, SRCatBot catBot)
         {
-            SetFloat(game.GetComponent<SRGame>(), "respawnSeconds", 2f);
+            var sr = game.GetComponent<SRGame>();
+            SetFloat(sr, "respawnSeconds", 2f);
+
+            if (catBot != null) SetRef(sr, "catBot", catBot);
+            if (leverA != null) SetRef(sr, "leverA", leverA.transform);
+            if (leverB != null) SetRef(sr, "leverB", leverB.transform);
+            SetVector3(sr, "leverSoloA", _leverSoloA);
+            SetVector3(sr, "leverSoloB", _leverSoloB);
+            SetVector3(sr, "leverCoopA", _leverCoopA);
+            SetVector3(sr, "leverCoopB", _leverCoopB);
+        }
+
+        /// <summary>
+        /// 单人模式的猫 bot：和玩家猫同一个模型、同样 42 公分高；沿后巷、贴着储物间门前来回走。
+        /// 场景里默认隐藏，单人开局时 SRGame 才打开它。
+        /// </summary>
+        private static SRCatBot BuildCatBot(Material catMat, Material catEyeMat)
+        {
+            var root = new GameObject("CatBot");
+
+            // 路线：后巷里、储物间门前那条 1.3 米宽的过道（z -20.3），x 27 → 60。
+            // 起点在储物间西边，终点过了横街；两头都避开了后巷的垃圾箱。
+            Vector3 a = SnapToSurface(new Vector3(27f, 0f, -20.3f), 0f);
+            Vector3 b = SnapToSurface(new Vector3(60f, 0f, -20.3f), 0f);
+            root.transform.position = a;
+            root.transform.rotation = Quaternion.LookRotation(new Vector3(b.x - a.x, 0f, b.z - a.z).normalized);
+
+            GameObject model = SpawnModelChild(CatModelPath, root.transform);
+            if (model != null)
+            {
+                AssignCatMaterials(model, catMat, catEyeMat);
+                FitToHeight(model, 0.42f);
+                Bounds mb = WorldBounds(model);
+                model.transform.position += Vector3.up * (root.transform.position.y - mb.min.y);
+            }
+            else
+            {
+                GameObject box = Box("Visual", Vector3.zero, new Vector3(0.22f, 0.30f, 0.50f), catMat);
+                UnityEngine.Object.DestroyImmediate(box.GetComponent<Collider>());
+                box.transform.SetParent(root.transform, false);
+                box.transform.localPosition = new Vector3(0f, 0.15f, 0f);
+            }
+
+            var source = root.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.spatialBlend = 1f;
+            source.minDistance = 2f;
+            source.maxDistance = 25f;
+            source.rolloffMode = AudioRolloffMode.Linear;
+            var meow = AssetDatabase.LoadAssetAtPath<AudioClip>(MeowClipPath);
+            if (meow != null) source.clip = meow;
+
+            var bot = root.AddComponent<SRCatBot>();
+            SetRef(bot, "meow", source);
+            var so = new SerializedObject(bot);
+            var route = so.FindProperty("route");
+            route.arraySize = 2;
+            route.GetArrayElementAtIndex(0).vector3Value = a;
+            route.GetArrayElementAtIndex(1).vector3Value = b;
+            so.ApplyModifiedPropertiesWithoutUndo();
+
+            root.SetActive(false);
+            return bot;
         }
 
         private static void ConfigureNetConfig(GameObject playerPrefab)
@@ -815,6 +888,20 @@ namespace StrayRat.EditorTools
             var prop = so.FindProperty(field);
             if (prop == null) return;
             prop.stringValue = value;
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void SetVector3(UnityEngine.Object target, string field, Vector3 value)
+        {
+            var so = new SerializedObject(target);
+            var prop = so.FindProperty(field);
+            if (prop == null)
+            {
+                Debug.LogWarning("[SR] 字段不存在：" + target.GetType().Name + "." + field);
+                return;
+            }
+
+            prop.vector3Value = value;
             so.ApplyModifiedPropertiesWithoutUndo();
         }
 
