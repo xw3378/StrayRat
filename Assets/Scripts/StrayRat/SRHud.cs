@@ -80,8 +80,16 @@ namespace StrayRat
         private NetBootstrap _bootstrap;
         private Font _font;
         private bool _lookReady;
-        private bool _showJoin;
         private float _roundEndAt;
+
+        private enum LobbyView
+        {
+            Mode,
+            Multi,
+            Join,
+        }
+
+        private LobbyView _lobbyView = LobbyView.Mode;
 
         private float _ghostEndsAt;
         private bool _chatOpen;
@@ -327,57 +335,111 @@ namespace StrayRat
             Fit(w * 0.5f, h * 0.487f, "THE RATS SMELL OUT THREE CHEESE AND COMPETE FOR THE MOST.", body, Ink, bodyW);
             Fit(w * 0.5f, h * 0.536f, "CAUGHT RATS BECOME GHOSTS THAT SCOUT FOR THE LIVING ONE.", body, Ink, bodyW);
 
-            Text(w * 0.5f, h * 0.622f, "By Maple & Xinyuan", Mathf.RoundToInt(38f * k), Accent);
+            Text(w * 0.5f, h * 0.622f, "By Maile & Xinyuan", Mathf.RoundToInt(38f * k), Accent);
 
-            var startRect = new Rect(w * 0.5f - w * 0.15f, h * 0.692f, w * 0.30f, h * 0.100f);
-            if (Block(startRect, "START  GAME", Mathf.RoundToInt(40f * k)))
+            switch (_lobbyView)
             {
-                bootstrap.StartServer();
+                case LobbyView.Multi:
+                    DrawHostJoinButtons(w, h, k);
+                    break;
+                case LobbyView.Join:
+                    DrawJoinForm(bootstrap, w, h, k);
+                    break;
+                default:
+                    DrawModeButtons(w, h, k);
+                    break;
             }
 
-            // 联机入口：房主开局，其他人填 IP 加入
-            if (!_showJoin)
+            if (_lobbyView == LobbyView.Mode)
             {
-                var hint = new Rect(0f, h * 0.808f, w, 32f * k);
-                Text(w * 0.5f, h * 0.812f, "or press J to join a friend's game", Mathf.RoundToInt(26f * k), InkDim);
-                if (GUI.Button(hint, GUIContent.none, GUIStyle.none) || Input.GetKeyDown(KeyCode.J))
-                {
-                    _showJoin = true;
-                }
+                Text(w * 0.5f, h * 0.890f, "PICK A MODE TO BEGIN", Mathf.RoundToInt(30f * k), InkDim);
             }
             else
             {
-                if (string.IsNullOrEmpty(address))
+                var back = new Rect(w * 0.5f - w * 0.09f, h * 0.880f, w * 0.18f, h * 0.052f);
+                if (Block(back, "BACK", Mathf.RoundToInt(22f * k)))
                 {
-                    string fallback = bootstrap.Config != null ? bootstrap.Config.DefaultAddress : "127.0.0.1";
-                    address = PlayerPrefs.GetString("sr_last_ip", fallback);
-                }
-
-                float fy = h * 0.812f;
-                Text(w * 0.5f - 250f * k, fy + 12f * k, "ADDRESS", Mathf.RoundToInt(22f * k), InkDim, TextAnchor.UpperLeft);
-
-                var fieldStyle = new GUIStyle(Style(Mathf.RoundToInt(26f * k), Ink, TextAnchor.MiddleLeft))
-                {
-                    padding = new RectOffset(12, 12, 8, 8),
-                };
-                var field = new Rect(w * 0.5f - 130f * k, fy, 230f * k, 42f * k);
-                GUI.color = new Color(1f, 1f, 1f, 0.08f);
-                GUI.DrawTexture(field, Texture2D.whiteTexture);
-                GUI.color = Color.white;
-                address = GUI.TextField(field, address, 48, fieldStyle);
-
-                var go = new Rect(w * 0.5f + 116f * k, fy, 134f * k, 42f * k);
-                if (Block(go, "CONNECT", Mathf.RoundToInt(24f * k)))
-                {
-                    string target = string.IsNullOrEmpty(address) ? "127.0.0.1" : address.Trim();
-                    PlayerPrefs.SetString("sr_last_ip", target);
-                    PlayerPrefs.Save();
-                    bootstrap.StartClient(target);
+                    _lobbyView = LobbyView.Mode;
                 }
             }
-
-            Text(w * 0.5f, h * 0.890f, "CLICK START GAME TO BEGIN", Mathf.RoundToInt(30f * k), InkDim);
             Text(w * 0.028f, h * 0.952f, "STRAY RAT MULTIPLAYER, 3 PLAYERS", Mathf.RoundToInt(13f * k), new Color(1f, 1f, 1f, 0.32f), TextAnchor.UpperLeft);
+        }
+
+        private void DrawModeButtons(float w, float h, float k)
+        {
+            float cx = w * 0.5f;
+            float bw = w * 0.32f;
+            float gap = w * 0.04f;
+            float bh = h * 0.092f;
+            float y = h * 0.730f;
+            int size = Mathf.RoundToInt(32f * k);
+
+            var single = new Rect(cx - bw - gap * 0.5f, y, bw, bh);
+            if (Block(single, "SINGLE PLAYER", size))
+            {
+                _bootstrap.StartServer();
+            }
+
+            var multi = new Rect(cx + gap * 0.5f, y, bw, bh);
+            if (Block(multi, "MULTIPLAYER", size))
+            {
+                _lobbyView = LobbyView.Multi;
+            }
+        }
+
+        private void DrawHostJoinButtons(float w, float h, float k)
+        {
+            float cx = w * 0.5f;
+            float bw = w * 0.32f;
+            float gap = w * 0.04f;
+            float bh = h * 0.092f;
+            float y = h * 0.730f;
+            int size = Mathf.RoundToInt(32f * k);
+
+            var host = new Rect(cx - bw - gap * 0.5f, y, bw, bh);
+            if (Block(host, "HOST GAME", size))
+            {
+                _bootstrap.StartServer();
+            }
+
+            var join = new Rect(cx + gap * 0.5f, y, bw, bh);
+            if (Block(join, "JOIN GAME", size))
+            {
+                _lobbyView = LobbyView.Join;
+            }
+        }
+
+        private void DrawJoinForm(NetBootstrap bootstrap, float w, float h, float k)
+        {
+            Text(w * 0.5f, h * 0.650f, "JOIN A FRIEND'S GAME", Mathf.RoundToInt(26f * k), InkDim);
+
+            if (string.IsNullOrEmpty(address))
+            {
+                string fallback = bootstrap.Config != null ? bootstrap.Config.DefaultAddress : "127.0.0.1";
+                address = PlayerPrefs.GetString("sr_last_ip", fallback);
+            }
+
+            float fy = h * 0.712f;
+            Text(w * 0.5f - 250f * k, fy + 12f * k, "ADDRESS", Mathf.RoundToInt(22f * k), InkDim, TextAnchor.UpperLeft);
+
+            var fieldStyle = new GUIStyle(Style(Mathf.RoundToInt(26f * k), Ink, TextAnchor.MiddleLeft))
+            {
+                padding = new RectOffset(12, 12, 8, 8),
+            };
+            var field = new Rect(w * 0.5f - 130f * k, fy, 230f * k, 42f * k);
+            GUI.color = new Color(1f, 1f, 1f, 0.08f);
+            GUI.DrawTexture(field, Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            address = GUI.TextField(field, address, 48, fieldStyle);
+
+            var go = new Rect(w * 0.5f + 116f * k, fy, 134f * k, 42f * k);
+            if (Block(go, "CONNECT", Mathf.RoundToInt(24f * k)))
+            {
+                string target = string.IsNullOrEmpty(address) ? "127.0.0.1" : address.Trim();
+                PlayerPrefs.SetString("sr_last_ip", target);
+                PlayerPrefs.Save();
+                bootstrap.StartClient(target);
+            }
         }
 
         // ── 游戏内 ─────────────────────────────────────────────────────
