@@ -27,6 +27,7 @@ namespace StrayRat.EditorTools
         public const float SouthFront = -NorthFront;
         public const float AlleyNear = -19f;
         public const float AlleyFar = -27f;
+        public const float AlleyFloorY = 0.05f;    // 后巷 + 庭院石板的高度
         public const float XMin = -26f;
         public const float XMax = 120f;
         public const float CrossX0 = 46f;
@@ -320,7 +321,10 @@ namespace StrayRat.EditorTools
             AddSlab(col.transform, CrossX1, CrossX1 + CrossWalkWidth, NorthFront, CrossZNorth);
             AddSlab(col.transform, CrossX0 - CrossWalkWidth, CrossX0, CrossZSouth, SouthFront);
             AddSlab(col.transform, CrossX1, CrossX1 + CrossWalkWidth, CrossZSouth, SouthFront);
-            AddSlab(col.transform, Court.x, Court.y, AlleyNear, SouthFront);
+            // 庭院和后巷的石板画在 0.05 高：碰撞也放在 0.05，
+            // 否则庭院里老鼠浮在石板上 11 公分、后巷里又陷进石板 5 公分。
+            AddSlab(col.transform, Court.x, Court.y, AlleyNear, SouthFront, AlleyFloorY);
+            AddSlab(col.transform, XMin, XMax, AlleyFar, AlleyNear, AlleyFloorY);
         }
 
         /// <summary>人行道板：顶面石板、侧面花岗岩（正对马路那面就是路缘石）。</summary>
@@ -344,13 +348,13 @@ namespace StrayRat.EditorTools
                      new Vector3(x1, h, z1), new Vector3(x1, h, z0), 2f, Vector3.right);
         }
 
-        private static void AddSlab(Transform parent, float x0, float x1, float z0, float z1)
+        private static void AddSlab(Transform parent, float x0, float x1, float z0, float z1, float h = CurbHeight)
         {
             if (x1 - x0 < 0.05f || z1 - z0 < 0.05f) return;
             var go = new GameObject("Walk");
             go.transform.SetParent(parent, false);
-            go.transform.position = new Vector3((x0 + x1) * 0.5f, CurbHeight * 0.5f, (z0 + z1) * 0.5f);
-            go.AddComponent<BoxCollider>().size = new Vector3(x1 - x0, CurbHeight, z1 - z0);
+            go.transform.position = new Vector3((x0 + x1) * 0.5f, h * 0.5f, (z0 + z1) * 0.5f);
+            go.AddComponent<BoxCollider>().size = new Vector3(x1 - x0, h, z1 - z0);
         }
 
         // ═══════════════════════════════════════════════════════ 楼房
@@ -1115,12 +1119,14 @@ namespace StrayRat.EditorTools
             for (float x = XMin + 8f; x < XMax - 4f; x += LampSpacing)
             {
                 if (x > CrossX0 - 2.5f && x < CrossX1 + 2.5f) continue;
-                Lamp(kit, m, props.transform, new Vector3(x, CurbHeight, RoadHalf - 0.55f), -1);
+                // 灯杆立在人行道上、离路缘 55 公分；灯臂再伸回马路上方。
+                // （早先写成 RoadHalf - 0.55，杆子落在马路上、又按人行道高度摆，悬空 16 公分。）
+                Lamp(kit, m, props.transform, new Vector3(x, CurbHeight, RoadHalf + 0.55f), -1);
             }
             for (float x = XMin + 16f; x < XMax - 4f; x += LampSpacing)
             {
                 if (x > CrossX0 - 2.5f && x < CrossX1 + 2.5f) continue;
-                Lamp(kit, m, props.transform, new Vector3(x, CurbHeight, -RoadHalf + 0.55f), 1);
+                Lamp(kit, m, props.transform, new Vector3(x, CurbHeight, -RoadHalf - 0.55f), 1);
             }
             for (float z = NorthFront + 7f; z < CrossZNorth - 2f; z += LampSpacing)
             {
@@ -1164,7 +1170,10 @@ namespace StrayRat.EditorTools
                          gc + new Vector3(gr, 0f, gr), gc + new Vector3(-gr, 0f, gr), 1f, Vector3.down);
 
                 // 地面光斑
-                Vector3 gm = new Vector3(head.x, CurbHeight + 0.014f, head.z);
+                // 主街两排灯的灯头伸在马路上方，光斑要贴沥青（0.012），不然悬在马路上 16 公分；
+                // 伸进人行道的那一半自然被路缘挡住。横街的灯头就在人行道上，仍贴人行道。
+                float poolY = (roadSide != 0 ? 0.012f : CurbHeight) + 0.014f;
+                Vector3 gm = new Vector3(head.x, poolY, head.z);
                 const float r = 2.4f;
                 kit.Quad(gm + new Vector3(-r, 0f, -r), gm + new Vector3(r, 0f, -r),
                          gm + new Vector3(r, 0f, r), gm + new Vector3(-r, 0f, r), 5.4f, Vector3.up);
@@ -1261,6 +1270,8 @@ namespace StrayRat.EditorTools
         private static readonly List<Vector3> _treeSpots = new List<Vector3>();
         private static int _openShops, _shutShops, _signIdx;
 
+        private static bool InCrossing(float x) => x > CrossX0 - 1f && x < CrossX1 + 1f;
+
         private static bool Free(Vector3 p, float r)
         {
             foreach (var q in _lampSpots) if ((q - p).sqrMagnitude < r * r) return false;
@@ -1280,8 +1291,11 @@ namespace StrayRat.EditorTools
 
             for (float x = XMin + 11f; x < XMax - 8f; x += 23f)
             {
-                Bin(kit, m, new Vector3(x, CurbHeight, RoadHalf + 0.75f));
-                Bin(kit, m, new Vector3(x + 9f, CurbHeight, -RoadHalf - 0.75f));
+                // 垃圾桶和路灯在同一条线上：先看那里空不空，路口横街的车道上也不放。
+                var binN = new Vector3(x, CurbHeight, RoadHalf + 0.75f);
+                var binS = new Vector3(x + 9f, CurbHeight, -RoadHalf - 0.75f);
+                if (!InCrossing(binN.x) && Free(binN, 0.8f)) Bin(kit, m, binN);
+                if (!InCrossing(binS.x) && Free(binS, 0.8f)) Bin(kit, m, binS);
             }
 
             for (int i = 0; i < 6; i++)

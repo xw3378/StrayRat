@@ -1,4 +1,4 @@
-// @role 全部界面：标题页、进局后的状态条（含街区小地图）、鬼魂聊天与报点、回合计分板。
+// @role 全部界面：标题页、进局后的状态条、鬼魂聊天与报点、回合计分板。
 //       视觉照 GameTwo 的标题页复刻：Kindly Crunch 手写体、黄字、橙色按钮、暗色遮罩。
 // @calls SRGame SRRole SRRat SRCat SRMover NetBootstrap
 // @tune UiScale:float:0.6-2:整体界面缩放（1 为 1080p 基准）
@@ -45,19 +45,6 @@ namespace StrayRat
         private static readonly Color BarOff = new Color(1f, 1f, 1f, 0.12f);
         private static readonly Color GhostTint = new Color(0.72f, 0.84f, 1f);
 
-        // 街区的地面范围（米），小地图按这个投影。值来自 GameTwo 烘焙出来的场景。
-        private static readonly Vector2 MapMin = new Vector2(-20f, -80f);
-        private static readonly Vector2 MapMax = new Vector2(118f, 18f);
-
-        // 街区的三块建筑（minX, minZ, maxX, maxZ）。小地图上没有参照物就只是几个孤零零的点，
-        // 所以把主街那排店铺、住宅区、储物间画成浅色块，一眼能对上自己在哪一段。
-        private static readonly Vector4[] Blocks =
-        {
-            new Vector4(-12.5f, 0.6f, 27.5f, 10.6f),    // 主街：6 栋连排店铺
-            new Vector4(34f, -71f, 109f, -5f),          // 住宅区：16 栋
-            new Vector4(28.3f, -24.7f, 33.7f, -19.3f),  // 储物间
-        };
-
         private static readonly List<string> Toasts = new List<string>();
         private static float _toastUntil;
         private static string _lanIp;
@@ -72,7 +59,7 @@ namespace StrayRat
 
         private readonly Dictionary<string, GUIStyle> _styles = new Dictionary<string, GUIStyle>();
 
-        // 小地图 / 雷达用的世界对象缓存：每 0.3 秒重建一次，避免每帧 FindObjectsOfType。
+        // 界面用的世界对象缓存：每 0.3 秒重建一次，避免每帧 FindObjectsOfType。
         private readonly List<SRRole> _roles = new List<SRRole>();
         private readonly List<SRCheese> _cheeses = new List<SRCheese>();
         private float _cacheAt;
@@ -502,9 +489,6 @@ namespace StrayRat
                 }
             }
 
-            // 小地图放右下：左侧留给聊天记录，中央留给鬼魂横幅，互不遮挡。
-            DrawRadar(w - x - 220f * k, h - 300f * k, 220f * k, 156f * k, me, k);
-
             DrawRatStates(w - x, y, k, mid, me);
             DrawGhostMark(me, w, h, k);
             DrawGhostBanner(me, w, h, k);
@@ -581,80 +565,6 @@ namespace StrayRat
 
             _lanIp = "127.0.0.1";
             return _lanIp;
-        }
-
-        /// <summary>街区小地图。奶酪所有人可见；另一只老鼠只对老鼠/鬼魂可见；猫不在图上（非对称信息）。</summary>
-        private void DrawRadar(float x, float y, float w, float h, SRRole me, float k)
-        {
-            var rect = new Rect(x, y, w, h);
-
-            GUI.color = new Color(0f, 0f, 0f, 0.52f);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-
-            GUI.color = new Color(Accent.r, Accent.g, Accent.b, 0.30f);
-            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, 1f), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(rect.x, rect.yMax - 1f, rect.width, 1f), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(rect.x, rect.y, 1f, rect.height), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(rect.xMax - 1f, rect.y, 1f, rect.height), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-
-            Text(x, y - 20f * k, "BLOCK", Mathf.RoundToInt(16f * k), InkDim, TextAnchor.UpperLeft);
-
-            // 建筑轮廓
-            GUI.color = new Color(Accent.r, Accent.g, Accent.b, 0.13f);
-            foreach (Vector4 b in Blocks)
-            {
-                Vector2 a = ToRadar(new Vector3(b.x, 0f, b.y));
-                Vector2 c = ToRadar(new Vector3(b.z, 0f, b.w));
-                GUI.DrawTexture(new Rect(rect.x + Mathf.Min(a.x, c.x) * rect.width,
-                                         rect.y + Mathf.Min(a.y, c.y) * rect.height,
-                                         Mathf.Abs(c.x - a.x) * rect.width,
-                                         Mathf.Abs(c.y - a.y) * rect.height), Texture2D.whiteTexture);
-            }
-            GUI.color = Color.white;
-
-            // 奶酪
-            foreach (SRCheese cheese in _cheeses)
-            {
-                if (cheese == null || cheese.Collected) continue;
-                Dot(rect, ToRadar(cheese.transform.position), new Color(1f, 0.85f, 0.35f, 1f), 6f);
-            }
-
-            // 老鼠（含自己）：猫看不到老鼠的位置，这是它必须靠听的代价。
-            if (me != null && me.IsRat)
-            {
-                foreach (SRRole role in _roles)
-                {
-                    if (role == null || !role.IsRat) continue;
-
-                    bool self = role == me;
-                    Color c = self
-                        ? Color.white
-                        : role.Caught ? new Color(0.72f, 0.84f, 1f, 0.55f) : new Color(0.55f, 0.85f, 0.55f, 0.9f);
-                    Dot(rect, ToRadar(role.transform.position), c, self ? 8f : 6f);
-                }
-            }
-            else if (me != null && me.IsCat)
-            {
-                Dot(rect, ToRadar(me.transform.position), new Color(0.9f, 0.45f, 0.35f, 1f), 8f);
-            }
-
-            GUI.color = Color.white;
-        }
-
-        private static Vector2 ToRadar(Vector3 world)
-        {
-            float u = Mathf.InverseLerp(MapMin.x, MapMax.x, world.x);
-            float v = Mathf.InverseLerp(MapMin.y, MapMax.y, world.z);
-            return new Vector2(u, 1f - v);
-        }
-
-        private void Dot(Rect r, Vector2 uv, Color color, float size)
-        {
-            GUI.color = color;
-            GUI.DrawTexture(new Rect(r.x + uv.x * r.width - size * 0.5f,
-                                     r.y + uv.y * r.height - size * 0.5f,
-                                     size, size), Texture2D.whiteTexture);
         }
 
         /// <summary>鬼魂按 Q 报的点：一条方向 + 距离，只有活着的老鼠能用来找路。</summary>

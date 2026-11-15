@@ -1,5 +1,5 @@
 // @role 一键生成 Stray Rat 的 3 人联机场景与玩家预制体：小街区、合作门、3 块奶酪、出生点、网络对象。
-// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud NetBootstrap NetConfig
+// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud SRLeverGlow NetBootstrap NetConfig
 // @tune StreetLength:float:20-60:街景背景沿 Z 方向的长度（米）
 
 using System;
@@ -55,6 +55,19 @@ namespace StrayRat.EditorTools
         private const string BuildingTexPath = "Assets/Art/Street/building 1.jpg";
         private const string ConcreteTexPath = "Assets/Art/Street/Concrete.png";
 
+        /// <summary>拉杆颜色：关 = 亮橙（还微微发光，提示「来拉我」），开 = 暗橙。InteractToggle 开局按当前状态上一次色。</summary>
+        private static readonly Color LeverOffColor = new Color(1.00f, 0.55f, 0.05f);
+        private static readonly Color LeverOnColor = new Color(0.40f, 0.16f, 0.02f);
+
+        /// <summary>关闭状态的微光（发光色）。只有「关」的时候亮，见 SRLeverGlow。</summary>
+        private static readonly Color LeverOffGlow = new Color(1.00f, 0.48f, 0.06f);
+
+        /// <summary>奶酪根节点离地面的高度（米）。浮动 ±6 公分时也不会啃进人行道。</summary>
+        private const float CheeseLift = 0.14f;
+
+        /// <summary>出生点离地面的高度（米）。</summary>
+        private const float SpawnLift = 0.05f;
+
         private const string NomClipPath = "Assets/Art/CatMouse/Audio/nom.mp3";
         private const string RatRunClipPath = "Assets/Art/CatMouse/Audio/rat_running.mp3";
 
@@ -71,7 +84,12 @@ namespace StrayRat.EditorTools
             Material catEyeMat = MakeMat("CatEye", new Color(0.9f, 0.85f, 0.3f), CatEyePath);
             Material cheeseMat = MakeMat("Cheese", new Color(1f, 0.85f, 0.3f), CheeseAlbedoPath);
             Material panelMat = MakeMat("DoorPanel", new Color(0.35f, 0.28f, 0.22f), null);
-            Material leverMat = MakeMat("Lever", new Color(0.5f, 0.5f, 0.5f), null);
+            Material leverMat = MakeMat("Lever", LeverOffColor, null);
+            // 材质资源上先打开自发光：这样打包时 Standard 的发光变体会被保留，运行时 SRLeverGlow 才能开关它。
+            leverMat.EnableKeyword("_EMISSION");
+            leverMat.SetColor("_EmissionColor", LeverOffGlow);
+            leverMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            EditorUtility.SetDirty(leverMat);
             Material buildingMat = MakeMat("Building", new Color(0.75f, 0.75f, 0.75f), BuildingTexPath);
             Material blockMat = MakeMat("Block", new Color(0.7f, 0.7f, 0.7f), ConcreteTexPath);
             Material cheeseSpillMat = cheeseMat;
@@ -340,10 +358,11 @@ namespace StrayRat.EditorTools
             panel.transform.SetParent(door.transform, true);
             panel.transform.localPosition = new Vector3(0f, 1.6f, 0f);
 
-            // 两根拉杆一根在主街人行道、一根在后巷深处（相隔约 24 米）。
-            // 配合 2.5 秒的时间窗，一个人跑不过来 —— 这才是「必须合作」的由来。
-            leverA = BuildLever("Lever_A", new Vector3(20f, 0f, -8.1f), leverMat);
-            leverB = BuildLever("Lever_B", new Vector3(39f, 0f, -22.4f), leverMat);
+            // 两根拉杆立在门前、门洞两侧（各贴着一段门墙，离墙面 0.7 米），
+            // 两根都拉亮（2.5 秒内）门才开。
+            float leverZ = c.z + half + 0.9f;
+            leverA = BuildLever("Lever_A", new Vector3(c.x - 1.7f, 0f, leverZ), leverMat);
+            leverB = BuildLever("Lever_B", new Vector3(c.x + 1.7f, 0f, leverZ), leverMat);
 
             return door;
         }
@@ -351,7 +370,8 @@ namespace StrayRat.EditorTools
         private static Interactable BuildLever(string name, Vector3 position, Material mat)
         {
             var lever = new GameObject(name);
-            lever.transform.position = position;
+            // 先落地、再建拉杆自己的碰撞体，免得射线打到自己。
+            lever.transform.position = SnapToSurface(position, 0f);
             lever.AddComponent<NetworkObject>();
 
             GameObject handle = Box("Handle", Vector3.zero, new Vector3(0.22f, 1.0f, 0.22f), mat);
@@ -370,6 +390,13 @@ namespace StrayRat.EditorTools
             SetRef(toggle, "interactable", interactable);
             SetRef(toggle, "state", synced);
             SetRef(toggle, "targetRenderer", handle.GetComponent<Renderer>());
+            SetColor(toggle, "offColor", LeverOffColor);
+            SetColor(toggle, "onColor", LeverOnColor);
+
+            var glow = lever.AddComponent<SRLeverGlow>();
+            SetRef(glow, "state", synced);
+            SetRef(glow, "targetRenderer", handle.GetComponent<Renderer>());
+            SetColor(glow, "glowColor", LeverOffGlow);
 
             return interactable;
         }
@@ -386,7 +413,8 @@ namespace StrayRat.EditorTools
             for (int i = 0; i < spots.Length; i++)
             {
                 var cheese = new GameObject("Cheese_" + (i + 1));
-                cheese.transform.position = spots[i];
+                // 按实际地面落点摆，再抬 CheeseLift —— 手填的 y 跟不上人行道 / 石板的真实高度。
+                cheese.transform.position = SnapToSurface(spots[i], CheeseLift);
                 cheese.AddComponent<NetworkObject>();
                 cheese.AddComponent<SRCheese>();
 
@@ -435,7 +463,7 @@ namespace StrayRat.EditorTools
         private static void MakeSpawn(string name, Vector3 position)
         {
             var go = new GameObject(name);
-            go.transform.position = position;
+            go.transform.position = SnapToSurface(position, SpawnLift);
             go.AddComponent<PlayerSpawnPoint>();
         }
 
@@ -788,6 +816,49 @@ namespace StrayRat.EditorTools
             if (prop == null) return;
             prop.stringValue = value;
             so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void SetColor(UnityEngine.Object target, string field, Color value)
+        {
+            var so = new SerializedObject(target);
+            var prop = so.FindProperty(field);
+            if (prop == null)
+            {
+                Debug.LogWarning("[SR] 字段不存在：" + target.GetType().Name + "." + field);
+                return;
+            }
+
+            prop.colorValue = value;
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        /// <summary>
+        /// 从 p 正上方往下打一条射线，把 y 换成「最高的那块朝上的地面 + lift」。
+        /// 只认非触发器、法线朝上的面；打不到就保留原来的 y。
+        /// 射线起点固定在 0.8 米：高于所有路面/人行道，又低于储物间屋顶。
+        /// </summary>
+        private static Vector3 SnapToSurface(Vector3 p, float lift)
+        {
+            Physics.SyncTransforms();
+
+            var origin = new Vector3(p.x, 0.8f, p.z);
+            RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 2f, ~0, QueryTriggerInteraction.Ignore);
+
+            bool found = false;
+            float best = float.NegativeInfinity;
+            foreach (RaycastHit hit in hits)
+            {
+                if (hit.normal.y < 0.7f) continue;
+                if (hit.point.y > best) { best = hit.point.y; found = true; }
+            }
+
+            if (!found)
+            {
+                Debug.LogWarning("[SR] 落地失败，保留原高度：" + p);
+                return p;
+            }
+
+            return new Vector3(p.x, best + lift, p.z);
         }
 
         private static void SetEnum(UnityEngine.Object target, string field, int value)

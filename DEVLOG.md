@@ -30,3 +30,32 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 ### AI
 - Accept: tune feel with existing fields; avoid opening new scripts.
 - Reject: GraphView, object pools, long hand-written scene YAML. This class is about script relationships and tunable numbers.
+
+## Interaction 001 — Vault levers beside the door, orange levers, street placement fixes
+
+- Date: 2026-11-15
+- Who asked: student
+- Request: Make the vault door workable, recolour the levers, fix lamp poles hovering off the sidewalk and cheese bobbing into the sidewalk.
+- What changed:
+  - Lever_A / Lever_B now stand in front of the vault door, one on each side of the doorway (`SRBuild.BuildVault`). Both levers must still be pulled within 2.5 s (`requiredLevers` 2, unchanged).
+  - Levers are dark orange when off and bright orange when on (`InteractToggle` off/on colours, set in `SRBuild.BuildLever`).
+  - Cheese, levers and spawn points are dropped onto the real ground surface at build time; cheese sits 10 cm higher than before (`CheeseLift` 0.14 m).
+  - Street lamps stand on the sidewalk instead of floating over the road edge; their ground light pools sit on the asphalt; trash bins skip spots already taken by a lamp or tree and the cross-street lane (`SRBlock`).
+  - Courtyard and back-alley walk colliders match the visible flagstone height (0.05 m).
+- Result: The verb (rats collect cheese, cat catches rats) and win/loss did not change. The vault is now reachable and readable at a glance; with both levers next to each other a single quick rat can open the door alone, so the co-op pressure on the vault is lower.
+
+## Interaction 002 — Lever colours flipped, off-state glow
+
+- Date: 2026-11-15
+- Who asked: student
+- Request: Levers bright orange with a slight glow when off, dark orange when on.
+- What changed: `SRBuild` swaps the `InteractToggle` off/on colours (off = bright orange, on = dark orange). New `SRLeverGlow` turns on a faint orange emission while the lever is off and turns it off once pulled.
+- Result: Verb and win/loss unchanged. Unpulled levers read as "pull me" from across the alley; pulled ones go dim.
+
+## Interaction 003 — Brighter lever glow, minimap removed
+
+- Date: 2026-11-15
+- Who asked: student
+- Request: Make the off-lever glow brighter and remove the minimap from the HUD.
+- What changed: Off-state lever glow raised to full orange (`LeverOffGlow` in `SRBuild`, default `glowColor` in `SRLeverGlow`). `SRHud` no longer draws the block minimap (cheese dots, rat dots, building outlines).
+- Result: Verb and win/loss unchanged. Players lose the at-a-glance cheese and teammate positions, so finding cheese now leans on sniff (R) and ghost marks (Q) — more pressure on exploring.
