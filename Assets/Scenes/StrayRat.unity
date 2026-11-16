@@ -412,7 +412,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 751152895
+  GlobalObjectIdHash: 3151151581
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -2537,7 +2537,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 3524268001
+  GlobalObjectIdHash: 2881579988
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -2611,7 +2611,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2302159255
+  GlobalObjectIdHash: 1959844134
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -4594,7 +4594,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2327386847
+  GlobalObjectIdHash: 3594297248
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -6217,7 +6217,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 3103930790
+  GlobalObjectIdHash: 1820422678
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -6357,7 +6357,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 134547407
+  GlobalObjectIdHash: 2782618333
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -7907,7 +7907,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2726897524
+  GlobalObjectIdHash: 3032089640
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -8276,7 +8276,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1550593801
+  GlobalObjectIdHash: 1104546596
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -8708,7 +8708,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1814884399
+  GlobalObjectIdHash: 990548504
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -8749,7 +8749,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   state: {fileID: 970465259}
   targetRenderer: {fileID: 633504090}
-  glowColor: {r: 1, g: 0.48, b: 0.06, a: 1}
+  glowColor: {r: 1, g: 0.8842658, b: 0.51886785, a: 1}
 --- !u!114 &970465258
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -8766,8 +8766,8 @@ MonoBehaviour:
   interactable: {fileID: 970465260}
   state: {fileID: 970465259}
   targetRenderer: {fileID: 633504090}
-  offColor: {r: 1, g: 0.55, b: 0.05, a: 1}
-  onColor: {r: 0.4, g: 0.16, b: 0.02, a: 1}
+  offColor: {r: 0.79597867, g: 0.20188677, b: 1, a: 1}
+  onColor: {r: 0.29693106, g: 0.069668874, b: 0.3886792, a: 1}
 --- !u!114 &970465259
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -10163,7 +10163,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1542925154
+  GlobalObjectIdHash: 1815699611
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -11072,7 +11072,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1241213251
+  GlobalObjectIdHash: 699467904
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -11600,7 +11600,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1325331168
+  GlobalObjectIdHash: 3897414475
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -13130,7 +13130,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1113532292
+  GlobalObjectIdHash: 1182293073
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -13962,7 +13962,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1470709019
+  GlobalObjectIdHash: 1439102048
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -14964,7 +14964,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2343280754
+  GlobalObjectIdHash: 3247561918
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -15005,7 +15005,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   state: {fileID: 1548937350}
   targetRenderer: {fileID: 1415920410}
-  glowColor: {r: 1, g: 0.48, b: 0.06, a: 1}
+  glowColor: {r: 1, g: 0.8842658, b: 0.51886785, a: 1}
 --- !u!114 &1548937349
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -15022,8 +15022,8 @@ MonoBehaviour:
   interactable: {fileID: 1548937351}
   state: {fileID: 1548937350}
   targetRenderer: {fileID: 1415920410}
-  offColor: {r: 1, g: 0.55, b: 0.05, a: 1}
-  onColor: {r: 0.4, g: 0.16, b: 0.02, a: 1}
+  offColor: {r: 0.79597867, g: 0.20188677, b: 1, a: 1}
+  onColor: {r: 0.29693106, g: 0.069668874, b: 0.3886792, a: 1}
 --- !u!114 &1548937350
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -15092,7 +15092,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2933226594
+  GlobalObjectIdHash: 2678055509
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -16561,7 +16561,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2468604737
+  GlobalObjectIdHash: 3128751659
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -16743,7 +16743,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 596384204
+  GlobalObjectIdHash: 524971791
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -17117,7 +17117,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2770242930
+  GlobalObjectIdHash: 1950736710
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -17456,7 +17456,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2437420286
+  GlobalObjectIdHash: 4107963246
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -17497,7 +17497,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   state: {fileID: 1793875689}
   targetRenderer: {fileID: 807743352}
-  glowColor: {r: 1, g: 0.48, b: 0.06, a: 1}
+  glowColor: {r: 1, g: 0.8842658, b: 0.51886785, a: 1}
 --- !u!114 &1793875688
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -17514,8 +17514,8 @@ MonoBehaviour:
   interactable: {fileID: 1793875690}
   state: {fileID: 1793875689}
   targetRenderer: {fileID: 807743352}
-  offColor: {r: 1, g: 0.55, b: 0.05, a: 1}
-  onColor: {r: 0.4, g: 0.16, b: 0.02, a: 1}
+  offColor: {r: 0.79597867, g: 0.20188677, b: 1, a: 1}
+  onColor: {r: 0.29693106, g: 0.069668874, b: 0.3886792, a: 1}
 --- !u!114 &1793875689
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -17585,7 +17585,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 4010237113
+  GlobalObjectIdHash: 545170383
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
