@@ -34,6 +34,11 @@
 ._*
 Thumbs.db
 
+# ── 打包产物：.app 里是引擎运行库 + 托管 DLL，几百 MB，不该进仓库。
+# 注意 StrayRat.app 在更早的提交里已经被跟踪了，光靠 ignore 不会取消跟踪，
+# 需要 `git rm -r --cached StrayRat.app` 再提交一次。
+/StrayRat*.app/
+
 # ── 超限的原始扫描件：128MB，超过 GitHub 单文件 100MB 硬限制。
 # 工程里真正用的是精简过的 Assets/Art/Block/Tree.obj（约 2MB），这个原始件只在建模阶段用过。
 /Assets/tree.obj
