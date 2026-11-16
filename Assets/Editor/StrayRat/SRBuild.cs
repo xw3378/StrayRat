@@ -1,5 +1,5 @@
 // @role 一键生成 Stray Rat 的 3 人联机场景与玩家预制体：小街区、合作门、3 块奶酪、出生点、网络对象。
-// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud SRLeverGlow SRCatBot NetBootstrap NetConfig
+// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud SRLeverGlow SRCatBot SRLevelDirector SRMouseHole SRFridge SRRatAnim NetBootstrap NetConfig
 // @tune StreetLength:float:20-60:街景背景沿 Z 方向的长度（米）
 
 using System;
@@ -35,6 +35,15 @@ namespace StrayRat.EditorTools
         private const string PrefabListPath = "Assets/DefaultNetworkPrefabs.asset";
 
         private const string CatModelPath = "Assets/Art/CatMouse/Models/Cat.obj";
+
+        // 带骨骼、带一段跑动循环的老鼠（从 rat-animated/source/RAT.zip 里解出来的）。
+        private const string RatModelPath = "Assets/Art/rat-animated/source/RAT.fbx";
+        private const string RatColPath = "Assets/Art/rat-animated/textures/Rat_COL.png";
+        private const string RatNrmPath = "Assets/Art/rat-animated/textures/Rat_NRM.png";
+        /// <summary>模型导进来鼻子朝 +X；转这么多度让它朝 +Z（角色的前方）。如果在游戏里看到老鼠倒着跑，改成 90。</summary>
+        private const float RatModelYaw = -90f;
+        /// <summary>老鼠从鼻尖到尾巴尖的长度（米）。身子约占 6 成，所以身长 ≈ 0.3 米，和碰撞胶囊对得上。</summary>
+        private const float RatModelLength = 0.48f;
         private const string CheeseModelPath = "Assets/Art/CatMouse/Models/Cheese.fbx";
         private const string BlockModelPath = "Assets/Art/Street/Block.fbx";
         private const string BuildingModelPath = "Assets/Art/Street/Building.fbx";
@@ -72,6 +81,16 @@ namespace StrayRat.EditorTools
         private const string RatRunClipPath = "Assets/Art/CatMouse/Audio/rat_running.mp3";
         private const string MeowClipPath = "Assets/Art/CatMouse/Audio/cat_meow.mp3";
 
+        // ── 单人关卡 ──
+        // 奶酪的 levelMask：第 i 位 = 单人第 i 关（街区 0..2、冰箱 3..5），第 6 位 = 联机。
+        private const int L1 = 1 << 0, L2 = 1 << 1, L3 = 1 << 2, F1 = 1 << 3, F2 = 1 << 4, F3 = 1 << 5, MP = 1 << 6;
+
+        /// <summary>冰箱灰盒建在街区东边很远的地方（相机远裁面 250 米，街区里看不见它）。</summary>
+        private static readonly Vector3 FridgeOrigin = new Vector3(600f, 0f, 0f);
+
+        /// <summary>后巷东头的老鼠洞：洞口贴在南排 B 的背墙（z = -27）上。</summary>
+        private static readonly Vector3 MouseHolePos = new Vector3(108f, 0f, -27f);
+
         // 拉杆的两套摆法（BuildVault 算出来，WireGame 写进 SRGame）。
         private static Vector3 _leverSoloA, _leverSoloB, _leverCoopA, _leverCoopB;
 
@@ -98,6 +117,7 @@ namespace StrayRat.EditorTools
             Material blockMat = MakeMat("Block", new Color(0.7f, 0.7f, 0.7f), ConcreteTexPath);
             Material cheeseSpillMat = cheeseMat;
 
+            EnsureRatModelImport();
             GameObject playerPrefab = BuildPlayerPrefab(bodyMat, catMat, catEyeMat);
             RegisterPrefab(playerPrefab);
 
@@ -110,9 +130,11 @@ namespace StrayRat.EditorTools
             SRBlock.Build(null);
             BuildBounds();
             GameObject doorObj = BuildVault(wallMat, panelMat, leverMat, out Interactable leverA, out Interactable leverB);
+            GameObject gateObj = BuildMouseHole(wallMat, panelMat, leverMat, out Interactable leverC, out Interactable leverD);
+            BuildFridge();
             BuildCheeses(cheeseMat, cheeseSpillMat);
             BuildSpawnPoints();
-            SRCatBot catBot = BuildCatBot(catMat, catEyeMat);
+            BuildCatBots(catMat, catEyeMat);
             BuildMenuCamera();
 
             var netObj = BuildNetworkObjects(playerPrefab);
@@ -121,7 +143,8 @@ namespace StrayRat.EditorTools
 
             // 摆放顺序会影响 SerializedObject 的写入，场景对象都建完后再连线。
             WireVault(doorObj, leverA, leverB);
-            WireGame(gameObj, leverA, leverB, catBot);
+            WireCoopDoor(gateObj, "GateOpen", leverC, leverD, new Vector3(0f, 1.1f, 0f));
+            WireGame(gameObj, leverA, leverB);
 
             ConfigureNetConfig(playerPrefab);
             ConfigurePrefabList(playerPrefab);
@@ -167,14 +190,8 @@ namespace StrayRat.EditorTools
             root.AddComponent<SRRat>();
             root.AddComponent<SRCat>();
 
-            // 老鼠身体：胶囊（默认胶囊高 2、半径 0.5，所以缩放乘二才是实际尺寸）
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "RatBody";
-            UnityEngine.Object.DestroyImmediate(body.GetComponent<CapsuleCollider>());
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = new Vector3(0f, 0.15f, 0f);
-            body.transform.localScale = new Vector3(0.20f, 0.15f, 0.20f);
-            body.GetComponent<Renderer>().sharedMaterial = bodyMat;
+            // 老鼠身体：rat-animated 的骨骼模型 + 跑动循环；找不到模型时退回原来的胶囊。
+            GameObject body = BuildRatBody(root.transform, bodyMat);
 
             // 猫身体：GameTwo 的模型，默认隐藏
             GameObject catVisual = new GameObject("CatBody");
@@ -241,6 +258,112 @@ namespace StrayRat.EditorTools
             }
 
             return instance;
+        }
+
+        /// <summary>
+        /// RAT.fbx 的导入设置：Legacy 动画（不用建 Animator Controller，SRRatAnim 直接调速度）、
+        /// 唯一那段动画设成循环；法线贴图标成 Normal map。设置没变就不重新导入。
+        /// </summary>
+        private static void EnsureRatModelImport()
+        {
+            var normal = AssetImporter.GetAtPath(RatNrmPath) as TextureImporter;
+            if (normal != null && normal.textureType != TextureImporterType.NormalMap)
+            {
+                normal.textureType = TextureImporterType.NormalMap;
+                normal.SaveAndReimport();
+            }
+
+            var model = AssetImporter.GetAtPath(RatModelPath) as ModelImporter;
+            if (model == null)
+            {
+                Debug.LogWarning("[SR] 找不到 " + RatModelPath + "（RAT.zip 解压了吗？）—— 老鼠先用胶囊。");
+                return;
+            }
+
+            bool dirty = false;
+            if (model.animationType != ModelImporterAnimationType.Legacy)
+            {
+                model.animationType = ModelImporterAnimationType.Legacy;
+                dirty = true;
+            }
+            if (model.materialImportMode != ModelImporterMaterialImportMode.None)
+            {
+                model.materialImportMode = ModelImporterMaterialImportMode.None;   // 材质由下面 BuildRatBody 给
+                dirty = true;
+            }
+            if (dirty) model.SaveAndReimport();
+
+            ModelImporterClipAnimation[] clips = model.clipAnimations;
+            if (clips == null || clips.Length == 0) clips = model.defaultClipAnimations;
+            bool loopDirty = false;
+            foreach (ModelImporterClipAnimation clip in clips)
+            {
+                if (clip.loopTime && clip.wrapMode == WrapMode.Loop) continue;
+                clip.loopTime = true;
+                clip.wrapMode = WrapMode.Loop;
+                loopDirty = true;
+            }
+            if (loopDirty)
+            {
+                model.clipAnimations = clips;
+                model.SaveAndReimport();
+            }
+        }
+
+        private static GameObject BuildRatBody(Transform parent, Material fallbackMat)
+        {
+            var body = new GameObject("RatBody");
+            body.transform.SetParent(parent, false);
+
+            GameObject model = SpawnModelChild(RatModelPath, body.transform);
+            if (model == null)
+            {
+                // 胶囊（默认胶囊高 2、半径 0.5，所以缩放乘二才是实际尺寸）
+                GameObject capsule = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                capsule.name = "Capsule";
+                UnityEngine.Object.DestroyImmediate(capsule.GetComponent<CapsuleCollider>());
+                capsule.transform.SetParent(body.transform, false);
+                capsule.transform.localPosition = new Vector3(0f, 0.15f, 0f);
+                capsule.transform.localScale = new Vector3(0.20f, 0.15f, 0.20f);
+                capsule.GetComponent<Renderer>().sharedMaterial = fallbackMat;
+                return body;
+            }
+
+            Material ratMat = MakeMat("RatModel", Color.white, RatColPath);
+            var nrm = AssetDatabase.LoadAssetAtPath<Texture2D>(RatNrmPath);
+            if (nrm != null)
+            {
+                ratMat.SetTexture("_BumpMap", nrm);
+                ratMat.EnableKeyword("_NORMALMAP");
+            }
+            ratMat.SetFloat("_Glossiness", 0.25f);
+            EditorUtility.SetDirty(ratMat);
+            foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
+            {
+                // 导入时关了材质，槽位可能是 0 个：至少给一个。
+                int slots = Mathf.Max(1, r.sharedMaterials.Length);
+                var mats = new Material[slots];
+                for (int i = 0; i < slots; i++) mats[i] = ratMat;
+                r.sharedMaterials = mats;
+            }
+
+            foreach (SkinnedMeshRenderer smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                // 第一人称贴地走，包围盒小，别让它在镜头边缘被提前剔掉。
+                smr.updateWhenOffscreen = true;
+            }
+
+            // 朝向 → 按长度定大小 → 水平居中 → 脚底贴地。
+            model.transform.localRotation = Quaternion.Euler(0f, RatModelYaw, 0f);
+            Bounds b = WorldBounds(model);
+            float span = Mathf.Max(b.size.x, b.size.z);
+            if (span > 0.001f) model.transform.localScale *= RatModelLength / span;
+            b = WorldBounds(model);
+            Vector3 origin = body.transform.position;
+            model.transform.position += new Vector3(origin.x - b.center.x, origin.y - b.min.y, origin.z - b.center.z);
+
+            body.AddComponent<SRRatAnim>();
+            return body;
         }
 
         private static void AssignCatMaterials(GameObject cat, Material bodyMat, Material eyeMat)
@@ -412,22 +535,246 @@ namespace StrayRat.EditorTools
             return interactable;
         }
 
+        /// <summary>
+        /// 后巷东头的老鼠洞（街区第 3 关的出口）。灰盒版：
+        /// - 背墙上一块黑色的洞 + 一圈边框（亮起时发光）+ 洞里一盏暖光；
+        /// - 洞前一个 2 米宽、1.5 米深的小凹槽（两侧矮墙 1 米高，老鼠翻不过去）；
+        /// - 凹槽口一道闸门（CoopDoor），两根拉杆分站凹槽两侧、相隔 4.8 米，2.5 秒内都拉亮才开 ——
+        ///   和储物间同一个谜题，但 CatBot_2 的巡逻线就在旁边，拉杆的时候得盯着猫。
+        /// 闸门和拉杆在联机里也在（只是装饰），洞口只在单人第 3 关收齐奶酪后才亮。
+        /// </summary>
+        private static GameObject BuildMouseHole(Material wallMat, Material panelMat, Material leverMat,
+            out Interactable leverC, out Interactable leverD)
+        {
+            Vector3 c = MouseHolePos;
+            float floorY = SRBlock.AlleyFloorY;
+            const float alcoveDepth = 1.5f;
+            const float alcoveHalf = 1.0f;
+            float gateZ = c.z + alcoveDepth;
+
+            var root = new GameObject("MouseHole");
+            root.transform.position = new Vector3(c.x, floorY, c.z + 0.35f);
+            var hole = root.AddComponent<SRMouseHole>();
+
+            Material dark = MakeMat("MouseHoleDark", new Color(0.02f, 0.02f, 0.02f), null);
+            Material rimMat = MakeMat("MouseHoleRim", new Color(0.55f, 0.35f, 0.15f), null);
+            rimMat.EnableKeyword("_EMISSION");
+            rimMat.SetColor("_EmissionColor", Color.black);
+            rimMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            EditorUtility.SetDirty(rimMat);
+
+            // 边框在后、黑洞在前：从巷子里看就是「一圈亮边里的一个黑洞」。
+            GameObject rim = Box("MouseHole_Rim", new Vector3(c.x, floorY + 0.30f, c.z + 0.02f), new Vector3(0.80f, 0.60f, 0.04f), rimMat);
+            UnityEngine.Object.DestroyImmediate(rim.GetComponent<Collider>());
+            rim.transform.SetParent(root.transform, true);
+            GameObject black = Box("MouseHole_Dark", new Vector3(c.x, floorY + 0.25f, c.z + 0.05f), new Vector3(0.56f, 0.46f, 0.04f), dark);
+            UnityEngine.Object.DestroyImmediate(black.GetComponent<Collider>());
+            black.transform.SetParent(root.transform, true);
+
+            var lightGo = new GameObject("MouseHole_Light");
+            lightGo.transform.SetParent(root.transform, false);
+            lightGo.transform.position = new Vector3(c.x, floorY + 0.35f, c.z + 0.45f);
+            var light = lightGo.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.66f, 0.30f);
+            light.range = 4f;
+            light.intensity = 3f;
+            light.shadows = LightShadows.None;
+
+            SetRef(hole, "rim", rim.GetComponent<Renderer>());
+            SetRef(hole, "glow", light);
+
+            // 凹槽两侧的矮墙
+            Box("MouseHole_WallL", new Vector3(c.x - alcoveHalf - 0.1f, floorY + 0.5f, c.z + alcoveDepth * 0.5f),
+                new Vector3(0.2f, 1.0f, alcoveDepth), wallMat);
+            Box("MouseHole_WallR", new Vector3(c.x + alcoveHalf + 0.1f, floorY + 0.5f, c.z + alcoveDepth * 0.5f),
+                new Vector3(0.2f, 1.0f, alcoveDepth), wallMat);
+
+            // 闸门：和储物间一样的 CoopDoor，门板 1 米高、往上滑 1.1 米
+            var gate = new GameObject("Gate");
+            gate.transform.position = new Vector3(c.x, floorY, gateZ);
+            gate.AddComponent<NetworkObject>();
+            gate.AddComponent<CoopDoor>();
+            gate.AddComponent<SyncedBool>();
+
+            GameObject panel = Box("Panel", Vector3.zero, new Vector3(alcoveHalf * 2f, 1.0f, 0.12f), panelMat);
+            panel.transform.SetParent(gate.transform, false);
+            panel.transform.localPosition = new Vector3(0f, 0.5f, 0f);
+
+            // 拉杆分站凹槽两侧、往巷子里探出 0.9 米
+            leverC = BuildLever("Lever_C", new Vector3(c.x - 2.4f, 0f, gateZ + 0.9f), leverMat);
+            leverD = BuildLever("Lever_D", new Vector3(c.x + 2.4f, 0f, gateZ + 0.9f), leverMat);
+            return gate;
+        }
+
+        /// <summary>
+        /// 冰箱（灰盒）：12 × 10 米、2.4 米高的屋子，门在 +Z 一侧。
+        ///   地面 y 0 ─ 整个屋子；
+        ///   一层架 y 0.6 ─ 后面 4 米（z -5..-1），坡道在左边（x -4）；
+        ///   二层架 y 1.2 ─ 最后 2 米（z -5..-3），坡道在右边（x +4）。
+        /// 掩体都是 0.5 米高（比老鼠 0.34 高）：门开的那一下，躲在它们背后门光就照不到你。
+        /// 门洞里有一层「挡人不挡光」的空气墙（Ignore Raycast 层）：门开着也跑不出去。
+        /// </summary>
+        private static void BuildFridge()
+        {
+            Vector3 o = FridgeOrigin;
+            const float halfW = 6f, halfD = 5f, height = 2.4f;
+            const float doorHalf = 1.5f, doorH = 2.0f;
+
+            Material wall = MakeMat("FridgeWall", new Color(0.86f, 0.90f, 0.93f), null);
+            Material shelf = MakeMat("FridgeShelf", new Color(0.70f, 0.80f, 0.86f), null);
+            Material cover = MakeMat("FridgeCover", new Color(0.82f, 0.45f, 0.32f), null);
+            Material doorMat = MakeMat("FridgeDoor", new Color(0.93f, 0.94f, 0.95f), null);
+
+            var root = new GameObject("Fridge");
+            root.transform.position = o;
+            var fridge = root.AddComponent<SRFridge>();
+
+            GameObject Part(string name, Vector3 local, Vector3 size, Material mat)
+            {
+                GameObject go = Box(name, o + local, size, mat);
+                go.transform.SetParent(root.transform, true);
+                return go;
+            }
+
+            // 外壳
+            Part("Floor", new Vector3(0f, -0.05f, 0f), new Vector3(halfW * 2f, 0.1f, halfD * 2f), wall);
+            Part("Roof", new Vector3(0f, height + 0.05f, 0f), new Vector3(halfW * 2f, 0.1f, halfD * 2f), wall);
+            Part("Back", new Vector3(0f, height * 0.5f, -halfD - 0.1f), new Vector3(halfW * 2f, height, 0.2f), wall);
+            Part("Left", new Vector3(-halfW - 0.1f, height * 0.5f, 0f), new Vector3(0.2f, height, halfD * 2f), wall);
+            Part("Right", new Vector3(halfW + 0.1f, height * 0.5f, 0f), new Vector3(0.2f, height, halfD * 2f), wall);
+            float sideW = halfW - doorHalf;
+            Part("FrontL", new Vector3(-doorHalf - sideW * 0.5f, height * 0.5f, halfD + 0.1f), new Vector3(sideW, height, 0.2f), wall);
+            Part("FrontR", new Vector3(doorHalf + sideW * 0.5f, height * 0.5f, halfD + 0.1f), new Vector3(sideW, height, 0.2f), wall);
+            Part("FrontTop", new Vector3(0f, doorH + (height - doorH) * 0.5f, halfD + 0.1f), new Vector3(doorHalf * 2f, height - doorH, 0.2f), wall);
+
+            // 门洞空气墙：挡老鼠，不挡门光判定（Ignore Raycast 层不在 DefaultRaycastLayers 里）
+            var air = new GameObject("DoorwayBlocker");
+            air.transform.SetParent(root.transform, false);
+            air.transform.position = o + new Vector3(0f, doorH * 0.5f, halfD + 0.1f);
+            air.layer = 2;
+            air.AddComponent<BoxCollider>().size = new Vector3(doorHalf * 2f, doorH, 0.2f);
+
+            // 架板（下面是空的：老鼠可以钻到架子底下）
+            Part("Shelf1", new Vector3(0f, 0.55f, -3f), new Vector3(halfW * 2f, 0.1f, 4f), shelf);
+            Part("Shelf2", new Vector3(0f, 1.15f, -4f), new Vector3(halfW * 2f, 0.1f, 2f), shelf);
+
+            // 坡道：地面 → 一层架前沿（z -1）；一层架 → 二层架前沿（z -3）
+            Ramp(root.transform, o + new Vector3(-4f, 0f, 2f), o + new Vector3(-4f, 0.6f, -1f), 1.6f, shelf);
+            Ramp(root.transform, o + new Vector3(4f, 0.6f, -1f), o + new Vector3(4f, 1.2f, -3f), 1.6f, shelf);
+
+            // 掩体：0.7 × 0.5 × 0.5，散开摆，别贴同一面墙
+            Vector3 coverSize = new Vector3(0.7f, 0.5f, 0.5f);
+            Part("Cover_F1", new Vector3(-2f, 0.25f, 1.2f), coverSize, cover);
+            Part("Cover_F2", new Vector3(2f, 0.25f, 3.0f), coverSize, cover);
+            Part("Cover_F3", new Vector3(0.5f, 0.25f, 0.0f), coverSize, cover);
+            Part("Cover_S1a", new Vector3(-1.5f, 0.85f, -1.8f), coverSize, cover);
+            Part("Cover_S1b", new Vector3(1.0f, 0.85f, -1.6f), coverSize, cover);
+            Part("Cover_S2", new Vector3(-2f, 1.45f, -3.6f), coverSize, cover);
+
+            // 冷光：屋里常亮两盏淡蓝的点光（不然灰盒里一片黑）
+            for (int i = 0; i < 2; i++)
+            {
+                var lamp = new GameObject("FridgeLamp_" + i);
+                lamp.transform.SetParent(root.transform, false);
+                lamp.transform.position = o + new Vector3(i == 0 ? -3f : 3f, height - 0.3f, -1f);
+                var l = lamp.AddComponent<Light>();
+                l.type = LightType.Point;
+                l.color = new Color(0.78f, 0.88f, 1f);
+                l.range = 9f;
+                l.intensity = 1.2f;
+                l.shadows = LightShadows.None;
+            }
+
+            // 门：门轴在门洞左边，门板往外开
+            var hinge = new GameObject("DoorHinge");
+            hinge.transform.SetParent(root.transform, false);
+            hinge.transform.position = o + new Vector3(-doorHalf, 0f, halfD + 0.25f);
+            GameObject door = Box("DoorPanel", Vector3.zero, new Vector3(doorHalf * 2f, doorH, 0.1f), doorMat);
+            door.transform.SetParent(hinge.transform, false);
+            door.transform.localPosition = new Vector3(doorHalf, doorH * 0.5f, 0f);
+            // 门板也放 Ignore Raycast：开门判定的那一帧门板还没转开，别让它把门光挡住。挡人照样挡。
+            door.layer = 2;
+
+            // 门外的强光：门开着才亮，从门口往里照
+            var lightGo = new GameObject("DoorLight");
+            lightGo.transform.SetParent(root.transform, false);
+            lightGo.transform.position = o + new Vector3(0f, 1.6f, halfD + 1.5f);
+            lightGo.transform.rotation = Quaternion.LookRotation(new Vector3(0f, -0.25f, -1f));
+            var doorLight = lightGo.AddComponent<Light>();
+            doorLight.type = LightType.Spot;
+            doorLight.color = new Color(1f, 0.97f, 0.88f);
+            doorLight.range = 16f;
+            doorLight.spotAngle = 95f;
+            doorLight.intensity = 0f;
+            doorLight.shadows = LightShadows.Hard;
+            doorLight.enabled = false;
+
+            // 判定点：门洞中间、门外 0.5 米、1 米高
+            var eye = new GameObject("DoorEye");
+            eye.transform.SetParent(root.transform, false);
+            eye.transform.position = o + new Vector3(0f, 1.0f, halfD + 0.5f);
+
+            // 出生点：门里 1.2 米、面朝里面（-Z）
+            var spawn = new GameObject("FridgeSpawn");
+            spawn.transform.SetParent(root.transform, false);
+            spawn.transform.position = o + new Vector3(0f, 0.05f, halfD - 1.2f);
+            spawn.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+
+            SetRef(fridge, "spawn", spawn.transform);
+            SetRef(fridge, "doorHinge", hinge.transform);
+            SetRef(fridge, "doorLight", doorLight);
+            SetRef(fridge, "doorEye", eye.transform);
+        }
+
+        /// <summary>从 low 斜着铺到 high 的一块坡道（顶面正好经过两个端点）。</summary>
+        private static void Ramp(Transform parent, Vector3 low, Vector3 high, float width, Material mat)
+        {
+            const float thick = 0.1f;
+            Vector3 run = high - low;
+            float length = run.magnitude;
+            Quaternion rot = Quaternion.LookRotation(run.normalized, Vector3.up);
+            Vector3 center = (low + high) * 0.5f - rot * Vector3.up * (thick * 0.5f);
+
+            GameObject go = Box("Ramp", center, new Vector3(width, thick, length + 0.1f), mat);
+            go.transform.rotation = rot;
+            go.transform.SetParent(parent, true);
+        }
+
         private static void BuildCheeses(Material cheeseMat, Material spill)
         {
-            Vector3[] spots =
+            // 所有奶酪点 + 它们在哪些局上场（levelMask）。每关的数量必须和 SRLevels 表一致：
+            //   街区 1 = 2 块、街区 2 = 3 块、街区 3 = 4 块；冰箱 1/2/3 = 2/3/4 块；联机 = 前 3 块。
+            Vector3 f = FridgeOrigin;
+            var spots = new List<(string name, Vector3 pos, int mask, float originY)>
             {
-                new Vector3(12f, 0.20f, -6.4f),     // 主街南侧店门前的人行道上
-                new Vector3(72f, 0.10f, -23f),      // 后巷东段（只有老鼠会往那儿走）
-                new Vector3(31f, 0.10f, -24.3f),    // 储物间里（要两人开门）
+                ("Cheese_1", new Vector3(12f, 0f, -6.4f),   L1 | MP, 0.8f),       // 主街南侧店门前
+                ("Cheese_2", new Vector3(72f, 0f, -23f),    L2 | L3 | MP, 0.8f),  // 后巷东段
+                ("Cheese_3", new Vector3(31f, 0f, -24.3f),  L3 | MP, 0.8f),       // 储物间里（要开门）
+                ("Cheese_4", new Vector3(-5f, 0f, 7.0f),    L1, 0.8f),            // 主街北侧人行道西头
+                ("Cheese_5", new Vector3(44.2f, 0f, 18f),   L2, 0.8f),            // 横街北段西侧人行道
+                ("Cheese_6", new Vector3(29f, 0f, -15f),    L2, 0.8f),            // 庭院
+                ("Cheese_7", new Vector3(90f, 0f, 6.8f),    L3, 0.8f),            // 主街北侧人行道东段
+                ("Cheese_8", new Vector3(96f, 0f, -25.5f),  L3, 0.8f),            // 后巷东头、老鼠洞前
+
+                // 冰箱：y = 那一层的板顶，射线从板顶上方 0.4 米往下找。
+                ("Food_1", f + new Vector3(-5f, 0f, 0.5f),    F1, 0.4f),               // 地面
+                ("Food_2", f + new Vector3(-5f, 0.6f, -2.5f), F1 | F3, 1.0f),          // 一层架
+                ("Food_3", f + new Vector3(4f, 0f, 3.5f),     F2 | F3, 0.4f),          // 地面，离门最近
+                ("Food_4", f + new Vector3(2.5f, 0.6f, -2f),  F2, 1.0f),               // 一层架
+                ("Food_5", f + new Vector3(5f, 1.2f, -4f),    F2 | F3, 1.6f),          // 二层架
+                ("Food_6", f + new Vector3(-0.5f, 1.2f, -4.2f), F3, 1.6f),             // 二层架
             };
 
-            for (int i = 0; i < spots.Length; i++)
+            for (int i = 0; i < spots.Count; i++)
             {
-                var cheese = new GameObject("Cheese_" + (i + 1));
+                var spot = spots[i];
+                var cheese = new GameObject(spot.name);
                 // 按实际地面落点摆，再抬 CheeseLift —— 手填的 y 跟不上人行道 / 石板的真实高度。
-                cheese.transform.position = SnapToSurface(spots[i], CheeseLift);
+                cheese.transform.position = SnapToSurface(spot.pos, CheeseLift, spot.originY);
                 cheese.AddComponent<NetworkObject>();
-                cheese.AddComponent<SRCheese>();
+                var cheeseComp = cheese.AddComponent<SRCheese>();
+                SetInt(cheeseComp, "levelMask", spot.mask);
 
                 GameObject visual = SpawnModelChild(CheeseModelPath, cheese.transform);
                 if (visual != null)
@@ -550,6 +897,8 @@ namespace StrayRat.EditorTools
             var go = new GameObject("Game");
             go.AddComponent<NetworkObject>();
             var game = go.AddComponent<SRGame>();
+            // 单人关卡流程（联机时不工作）。和 SRGame 在同一个物体上，SRGame 用 GetComponent 找它。
+            go.AddComponent<SRLevelDirector>();
 
             // 房主当鼠 A：三个人进房时顺序是 房主=鼠A、客人1=鼠B、客人2=猫。
             // 想让房主当猫就勾 true（此时顺序反过来：房主=猫）。
@@ -573,9 +922,16 @@ namespace StrayRat.EditorTools
         // ── 连线 ───────────────────────────────────────────────────────
         private static void WireVault(GameObject door, Interactable leverA, Interactable leverB)
         {
+            WireCoopDoor(door, "DoorOpen", leverA, leverB, new Vector3(0f, 3.4f, 0f));
+        }
+
+        /// <summary>两根拉杆、2.5 秒内都拉亮才开的门（储物间门和老鼠洞闸门共用）。</summary>
+        private static void WireCoopDoor(GameObject door, string openLabel, Interactable leverA, Interactable leverB, Vector3 openOffset)
+        {
             var coop = door.GetComponent<CoopDoor>();
             var isOpen = door.GetComponent<SyncedBool>();
-            SetString(isOpen, "label", "DoorOpen");
+            SetString(isOpen, "label", openLabel);
+            SetVector3(coop, "openOffset", openOffset);
 
             SetRef(coop, "isOpen", isOpen);
             SetInt(coop, "requiredLevers", 2);
@@ -594,12 +950,10 @@ namespace StrayRat.EditorTools
             so.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static void WireGame(GameObject game, Interactable leverA, Interactable leverB, SRCatBot catBot)
+        private static void WireGame(GameObject game, Interactable leverA, Interactable leverB)
         {
             var sr = game.GetComponent<SRGame>();
             SetFloat(sr, "respawnSeconds", 2f);
-
-            if (catBot != null) SetRef(sr, "catBot", catBot);
             if (leverA != null) SetRef(sr, "leverA", leverA.transform);
             if (leverB != null) SetRef(sr, "leverB", leverB.transform);
             SetVector3(sr, "leverSoloA", _leverSoloA);
@@ -612,14 +966,25 @@ namespace StrayRat.EditorTools
         /// 单人模式的猫 bot：和玩家猫同一个模型、同样 42 公分高；沿后巷、贴着储物间门前来回走。
         /// 场景里默认隐藏，单人开局时 SRGame 才打开它。
         /// </summary>
-        private static SRCatBot BuildCatBot(Material catMat, Material catEyeMat)
+        /// <summary>
+        /// 三只猫 bot，按名字排序 = 关卡里打开的先后（街区 1 只开 CatBot_0，街区 3 三只全开）。
+        /// </summary>
+        private static void BuildCatBots(Material catMat, Material catEyeMat)
         {
-            var root = new GameObject("CatBot");
+            // 0：后巷西段、储物间门前那条 1.3 米宽的过道（z -20.3），x 27 → 60。
+            BuildCatBot("CatBot_0", new Vector3(27f, 0f, -20.3f), new Vector3(60f, 0f, -20.3f), catMat, catEyeMat);
+            // 1：主街北侧人行道（路灯和行道树之间，z 6.3），x 5 → 45。起点背对老鼠出生点。
+            BuildCatBot("CatBot_1", new Vector3(5f, 0f, 6.3f), new Vector3(45f, 0f, 6.3f), catMat, catEyeMat);
+            // 2：后巷东段，守着老鼠洞那头（z -22.5），x 66 → 100。
+            BuildCatBot("CatBot_2", new Vector3(66f, 0f, -22.5f), new Vector3(100f, 0f, -22.5f), catMat, catEyeMat);
+        }
 
-            // 路线：后巷里、储物间门前那条 1.3 米宽的过道（z -20.3），x 27 → 60。
-            // 起点在储物间西边，终点过了横街；两头都避开了后巷的垃圾箱。
-            Vector3 a = SnapToSurface(new Vector3(27f, 0f, -20.3f), 0f);
-            Vector3 b = SnapToSurface(new Vector3(60f, 0f, -20.3f), 0f);
+        private static SRCatBot BuildCatBot(string name, Vector3 from, Vector3 to, Material catMat, Material catEyeMat)
+        {
+            var root = new GameObject(name);
+
+            Vector3 a = SnapToSurface(from, 0f);
+            Vector3 b = SnapToSurface(to, 0f);
             root.transform.position = a;
             root.transform.rotation = Quaternion.LookRotation(new Vector3(b.x - a.x, 0f, b.z - a.z).normalized);
 
@@ -924,11 +1289,11 @@ namespace StrayRat.EditorTools
         /// 只认非触发器、法线朝上的面；打不到就保留原来的 y。
         /// 射线起点固定在 0.8 米：高于所有路面/人行道，又低于储物间屋顶。
         /// </summary>
-        private static Vector3 SnapToSurface(Vector3 p, float lift)
+        private static Vector3 SnapToSurface(Vector3 p, float lift, float originY = 0.8f)
         {
             Physics.SyncTransforms();
 
-            var origin = new Vector3(p.x, 0.8f, p.z);
+            var origin = new Vector3(p.x, originY, p.z);
             RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 2f, ~0, QueryTriggerInteraction.Ignore);
 
             bool found = false;

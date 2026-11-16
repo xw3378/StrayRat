@@ -23,6 +23,11 @@ namespace StrayRat
         [Tooltip("自转速度（度/秒）。")]
         [SerializeField] private float spinDegreesPerSecond = 55f;
 
+        [Tooltip("这块奶酪在哪些局里上场：第 i 位 = 单人第 i 关（0..5），第 6 位（64）= 联机。0 当作联机。")]
+        [SerializeField] private int levelMask;
+
+        public int LevelMask => levelMask;
+
         private readonly NetworkVariable<bool> _collected = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
@@ -70,6 +75,12 @@ namespace StrayRat
             foreach (Collider c in GetComponentsInChildren<Collider>(true))
             {
                 if (c != null) c.enabled = !collected;
+            }
+
+            // 光点也要跟着灭：不上场的奶酪不该在地上留一团亮斑。
+            foreach (Light l in GetComponentsInChildren<Light>(true))
+            {
+                if (l != null) l.enabled = !collected;
             }
         }
 

@@ -44,6 +44,8 @@ namespace StrayRat
         private static readonly Color BarOn = new Color(0.47f, 0.60f, 0.35f);
         private static readonly Color BarOff = new Color(1f, 1f, 1f, 0.12f);
         private static readonly Color GhostTint = new Color(0.72f, 0.84f, 1f);
+        private static readonly Color HpOn = new Color(0.86f, 0.36f, 0.30f);
+        private static readonly Color Danger = new Color(1.0f, 0.42f, 0.30f);
 
         private static readonly List<string> Toasts = new List<string>();
         private static float _toastUntil;
@@ -464,8 +466,23 @@ namespace StrayRat
             }
 
             float listY = y + rowGap + 24f * k + 56f * k;
-            int online = manager != null && manager.IsListening ? manager.ConnectedClientsIds.Count : 0;
-            Text(x, listY, "PLAYERS " + online + "/3", tiny, InkDim, TextAnchor.UpperLeft);
+            SRLevelDirector levels = SRLevelDirector.Instance;
+            bool inLevels = levels != null && levels.Active;
+            if (inLevels)
+            {
+                // 单人关卡：这一行换成「第几关」+ 血条（耐力条往下挪一格）。
+                Text(x, listY, levels.LevelLabel, tiny, Accent, TextAnchor.UpperLeft);
+                float hpY = listY + 32f * k;
+                Text(x, hpY, "HEALTH", tiny, InkDim, TextAnchor.UpperLeft);
+                Text(x + 210f * k, hpY, levels.Hp + "/" + levels.MaxHp, tiny, InkDim, TextAnchor.UpperRight);
+                SegBar(new Rect(x, hpY + 26f * k, 210f * k, 10f * k), levels.Hp / (float)Mathf.Max(1, levels.MaxHp), HpOn);
+                listY = hpY + 44f * k;
+            }
+            else
+            {
+                int online = manager != null && manager.IsListening ? manager.ConnectedClientsIds.Count : 0;
+                Text(x, listY, "PLAYERS " + online + "/3", tiny, InkDim, TextAnchor.UpperLeft);
+            }
 
             // 耐力：照参考图的分段条
             if (me != null && me.HasRole)
@@ -501,7 +518,34 @@ namespace StrayRat
             DrawKeyHints(me, w, h, k);
 
             DrawToasts(k);
+            if (inLevels) DrawLevelOverlay(levels, w, h, k);
             DrawRoundEnd(game, k);
+        }
+
+        /// <summary>单人关卡：冰箱门预警 / 门开着的提示，以及过关 / 失败 / 逃出的面板。</summary>
+        private void DrawLevelOverlay(SRLevelDirector levels, float w, float h, float k)
+        {
+            float warn = levels.DoorWarnRemaining;
+            if (warn > 0f)
+            {
+                Text(w * 0.5f, h * 0.20f, "DOOR OPENING  " + Mathf.CeilToInt(warn), Mathf.RoundToInt(46f * k), Danger);
+                Text(w * 0.5f, h * 0.27f, "GET BEHIND SOMETHING", Mathf.RoundToInt(24f * k), Ink);
+            }
+            else if (levels.DoorOpenNow)
+            {
+                Text(w * 0.5f, h * 0.20f, "THE DOOR IS OPEN", Mathf.RoundToInt(46f * k), Danger);
+            }
+
+            if (!levels.ShowingPanel) return;
+
+            GUI.color = new Color(0f, 0f, 0f, 0.66f);
+            GUI.DrawTexture(new Rect(0f, h * 0.30f, w, h * 0.30f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            Text(w * 0.5f, h * 0.335f, levels.PanelTitle, Mathf.RoundToInt(64f * k), Accent);
+            HLine(w * 0.5f, h * 0.435f, w * 0.22f, Mathf.Max(1f, 2f * k), Accent);
+            Text(w * 0.5f, h * 0.455f, levels.PanelBody, Mathf.RoundToInt(26f * k), InkDim);
+            Text(w * 0.5f, h * 0.525f, levels.PanelRemaining.ToString("F1") + " seconds", Mathf.RoundToInt(22f * k), InkDim);
         }
 
         /// <summary>右上角：两只老鼠的生死。这是「共享状态」，所以不做成个人分数。</summary>

@@ -1355,6 +1355,8 @@ namespace StrayRat.EditorTools
             for (float x = XMin + 14f; x < XMax - 8f; x += 13f)
             {
                 if (x > CrossX0 - 2f && x < CrossX1 + 2f) continue;
+                // 后巷东头留给老鼠洞（x≈108）和它的两根拉杆。
+                if (x > 100f) continue;
                 kit.Use(m.wood);
                 float s = 0.55f + (float)rng.NextDouble() * 0.3f;
                 float az = Mathf.Lerp(AlleyFar + 1.8f, AlleyNear - 1.8f, (float)rng.NextDouble());

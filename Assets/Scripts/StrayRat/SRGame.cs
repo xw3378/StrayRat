@@ -1,5 +1,5 @@
 // @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂 → 重生」、鬼魂聊天与报点、判定胜负并自动重开。
-// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRCatBot
+// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector
 // @tune GhostSeconds:float:3-40:被抓后当鬼魂的时间（秒），同时也是猫「双杀」的时间窗
 // @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
 // @tune HostPlaysCat:bool::房主是否当猫（默认 false，房主是 Rat A，方便单人先跑通）
@@ -46,10 +46,6 @@ namespace StrayRat
         [Tooltip("收奶酪时播放的音效。可留空。")]
         [SerializeField] private AudioClip cheeseClip;
 
-        [Header("Single player")]
-        [Tooltip("单人模式的猫 bot（场景里默认隐藏，单人开局才打开）。")]
-        [SerializeField] private SRCatBot catBot;
-
         [Header("Vault levers")]
         [Tooltip("两根拉杆。位置随模式变：单人 / 只有一只老鼠 = 门前两侧；联机且两只老鼠 = 储物间前面的两个墙角。")]
         [SerializeField] private Transform leverA;
@@ -67,6 +63,11 @@ namespace StrayRat
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         private bool _singlePlayer;
+        private SRLevelDirector _director;
+
+        /// <summary>SRCheese.levelMask 的这一位 = 联机那一局用的奶酪。</summary>
+        public const int MultiplayerCheeseBit = 1 << 6;
+        private int _activeCheeseMask = MultiplayerCheeseBit;
 
         private readonly NetworkVariable<int> _scoreA = new NetworkVariable<int>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -102,7 +103,11 @@ namespace StrayRat
         public float GhostSeconds => ghostSeconds;
         public bool SinglePlayer => _singlePlayer;
 
-        private void Awake() => Instance = this;
+        private void Awake()
+        {
+            Instance = this;
+            _director = GetComponent<SRLevelDirector>();
+        }
 
         public override void OnNetworkSpawn()
         {
@@ -112,20 +117,14 @@ namespace StrayRat
 
             if (!IsServer) return;
 
-            _singlePlayer = SinglePlayerRequested;
-            if (catBot != null)
-            {
-                catBot.gameObject.SetActive(_singlePlayer);
-                if (_singlePlayer) catBot.ResetToStart();
-            }
-            Debug.Log("[SR] 开局模式：" + (_singlePlayer ? "单人（有猫 bot）" : "联机"));
+            _singlePlayer = SinglePlayerRequested && _director != null;
+            Debug.Log("[SR] 开局模式：" + (_singlePlayer ? "单人（关卡）" : "联机"));
 
             _startedAt = Time.time;
             CacheSpawns();
 
-            int total = FindObjectsOfType<SRCheese>().Length;
-            _totalCheese.Value = total;
-            _cheeseLeft.Value = total;
+            // 奶酪是场景里的网络对象，等一帧它们都 spawn 了再摆。
+            StartCoroutine(BeginAfterSpawn());
 
             NetworkManager.OnClientDisconnectCallback += HandleClientDisconnected;
             StartCoroutine(AssignRolesLoop());
@@ -135,7 +134,6 @@ namespace StrayRat
         {
             if (Instance == this) Instance = null;
             _leversApart.OnValueChanged -= HandleLeversApartChanged;
-            if (catBot != null) catBot.gameObject.SetActive(false);
             if (NetworkManager != null && NetworkManager.IsServer)
             {
                 NetworkManager.OnClientDisconnectCallback -= HandleClientDisconnected;
@@ -226,6 +224,13 @@ namespace StrayRat
             CheeseCollectedClientRpc(cheese.transform.position, ratClientId, role);
             Debug.Log("[SR] 收走奶酪 by " + role + "，剩余 " + _cheeseLeft.Value);
 
+            // 单人：过关 / 点亮老鼠洞由关卡流程决定。
+            if (_singlePlayer)
+            {
+                _director.ServerOnCheeseCollected(_cheeseLeft.Value);
+                return;
+            }
+
             // 三块都收完 = 老鼠方的共享目标达成，跟谁收的多无关。
             if (_cheeseLeft.Value > 0) return;
             ServerEnd(WinnerRats);
@@ -237,6 +242,13 @@ namespace StrayRat
         {
             if (!IsServer || _ended.Value || rat == null || !rat.IsSpawned) return;
             if (!rat.IsRat || rat.Caught) return;
+
+            // 单人：不变鬼魂，扣血、回起点（关卡流程处理）。
+            if (_singlePlayer)
+            {
+                _director.ServerOnCatch(rat);
+                return;
+            }
 
             rat.SetServerCaught(true);
             RatCaughtClientRpc(rat.transform.position, rat.OwnerClientId, catClientId, ghostSeconds);
@@ -384,14 +396,7 @@ namespace StrayRat
             }
             _ghostTimers.Clear();
 
-            foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
-            {
-                if (cheese != null) cheese.SetServerCollected(false);
-            }
-
-            _scoreA.Value = 0;
-            _scoreB.Value = 0;
-            _cheeseLeft.Value = _totalCheese.Value;
+            ServerApplyCheeseSet(_activeCheeseMask);
             _winner.Value = WinnerNone;
             _ended.Value = false;
             _startedAt = Time.time;
@@ -404,11 +409,57 @@ namespace StrayRat
                 ServerTeleportPlayer(role, SpawnFor(role.Role));
             }
 
-            if (_singlePlayer && catBot != null) catBot.ResetToStart();
-
             RoundStartedClientRpc();
             Debug.Log("[SR] 回合重开");
         }
+
+        // ── 开局 / 奶酪组 ──────────────────────────────────────────────
+        private IEnumerator BeginAfterSpawn()
+        {
+            yield return null;
+            if (_singlePlayer) _director.ServerBegin(this);
+            else ServerApplyCheeseSet(MultiplayerCheeseBit);
+        }
+
+        /// <summary>
+        /// 服务器：只让 levelMask 和 mask 有交集的奶酪上场，其余全部藏起来（标记为已收走）。
+        /// 场上计数、个人分数一起清零。levelMask 为 0 的旧奶酪当作联机用。
+        /// </summary>
+        public void ServerApplyCheeseSet(int mask)
+        {
+            if (!IsServer) return;
+            _activeCheeseMask = mask;
+
+            int total = 0;
+            foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
+            {
+                if (cheese == null) continue;
+                int bits = cheese.LevelMask == 0 ? MultiplayerCheeseBit : cheese.LevelMask;
+                bool active = (bits & mask) != 0;
+                cheese.SetServerCollected(!active);
+                if (active) total++;
+            }
+
+            _totalCheese.Value = total;
+            _cheeseLeft.Value = total;
+            _scoreA.Value = 0;
+            _scoreB.Value = 0;
+        }
+
+        /// <summary>服务器：把某个玩家瞬移到指定位置和朝向。</summary>
+        public void ServerTeleport(SRRole role, Vector3 position, float yaw)
+        {
+            if (!IsServer || role == null || !IsSpawned) return;
+
+            var parameters = new ClientRpcParams
+            {
+                Send = new ClientRpcSendParams { TargetClientIds = new[] { role.OwnerClientId } },
+            };
+
+            TeleportClientRpc(position, yaw, parameters);
+        }
+
+        public Vector3 SpawnPosition(int role) => SpawnFor(role);
 
         // ── 储物间拉杆的摆法 ───────────────────────────────────────────
         /// <summary>服务器：联机且场上有两只老鼠 → 拉杆挪到两个墙角；否则留在门前两侧。</summary>

@@ -1,5 +1,5 @@
 // @role 单人模式的猫 bot：沿后巷来回踱步；老鼠进了它的视野（锥形 + 不被墙挡）就追，追丢了回到路线上。只在房主机器上跑，抓人走 SRGame 的正常流程。
-// @calls SRGame SRRole SRHud
+// @calls SRGame SRRole SRHud SRLevelDirector
 // @tune Speed:float:0.3-3:巡逻步速（米/秒）
 // @tune ChaseSpeed:float:1-5:追击速度（米/秒），低于老鼠冲刺 3.9
 // @tune SightDist:float:3-25:视野距离（米）
@@ -87,6 +87,14 @@ namespace StrayRat
 
         public bool Chasing => _chasing;
 
+        /// <summary>按关卡改速度和视野（SRLevelDirector 换关时调用）。</summary>
+        public void Configure(float patrolSpeed, float chaseSpeedValue, float sight)
+        {
+            if (patrolSpeed > 0f) speed = patrolSpeed;
+            if (chaseSpeedValue > 0f) chaseSpeed = chaseSpeedValue;
+            if (sight > 0f) sightDist = sight;
+        }
+
         /// <summary>回到路线起点、清掉追击状态。开局和每次重开时调用。</summary>
         public void ResetToStart()
         {
@@ -114,8 +122,13 @@ namespace StrayRat
             if (game == null || !game.IsServer || game.Ended) return;
             if (route == null || route.Length == 0) return;
 
+            // 关卡面板 / 换关期间全场停住；被抓后的无敌秒数里看不见老鼠。
+            SRLevelDirector director = SRLevelDirector.Instance;
+            if (director != null && director.Active && !director.ThreatsLive) return;
+            bool blind = director != null && director.Active && director.Invulnerable;
+
             SRRole target = NearestLivingRat();
-            bool see = target != null && CanSee(target);
+            bool see = !blind && target != null && CanSee(target);
 
             if (see)
             {
@@ -131,7 +144,7 @@ namespace StrayRat
             }
 
             // 抓人放在移动之前：已经贴到身上了就别再往前挤。
-            if (_chasing && target != null && !target.Caught &&
+            if (_chasing && !blind && target != null && !target.Caught &&
                 FlatDist(transform.position, target.transform.position) < catchDist)
             {
                 game.ServerCatchRat(target, BotClientId);

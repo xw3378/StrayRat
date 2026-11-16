@@ -213,9 +213,14 @@ namespace StrayRat
             _bodyRenderer = body != null ? body.GetComponentInChildren<Renderer>() : null;
             if (_bodyRenderer != null)
             {
-                _baseColor = isCat
-                    ? new Color(0.16f, 0.14f, 0.13f, 1f)
-                    : (Role == RoleRatA ? new Color(0.55f, 0.42f, 0.30f, 1f) : new Color(0.62f, 0.62f, 0.66f, 1f));
+                bool textured = _bodyRenderer.sharedMaterial != null && _bodyRenderer.sharedMaterial.mainTexture != null;
+                if (isCat)
+                    _baseColor = new Color(0.16f, 0.14f, 0.13f, 1f);
+                else if (textured)
+                    // 带贴图的老鼠模型：颜色是乘在贴图上的，只轻轻区分 A / B，别把毛色压黑。
+                    _baseColor = Role == RoleRatA ? new Color(1.00f, 0.92f, 0.82f, 1f) : new Color(0.82f, 0.85f, 0.95f, 1f);
+                else
+                    _baseColor = Role == RoleRatA ? new Color(0.55f, 0.42f, 0.30f, 1f) : new Color(0.62f, 0.62f, 0.66f, 1f);
                 _bodyRenderer.material.color = _baseColor;
             }
 

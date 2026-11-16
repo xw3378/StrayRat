@@ -79,3 +79,24 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: The cat bot could see the rat through the boxes, and the boxes had no collision.
 - What changed: `SRBlock.BuildProps` now adds a box collider for every back-alley crate and dumpster (dumpster collider reaches the ground). Layout is unchanged.
 - Result: Verb and win/loss unchanged. Crates and dumpsters block movement and the cat bot's line of sight, so they work as hiding spots in the alley.
+
+## Interaction 006 — Single-player level structure (3 streets + 3 fridge levels)
+
+- Date: 2026-11-16
+- Who asked: student
+- Request: Add six single-player levels based on GameTwo (three on the street, three in the fridge); multiplayer stays one shared world without progression. Linear run, GameTwo-style health, a glowing mouse hole into the fridge guarded by a two-lever gate, and a fridge door that costs 10 health if it sees you. Structure first, polish later.
+- What changed:
+  - New `SRLevels` (level table), `SRLevelDirector` (single-player flow: load level, health, clear / fail / escape panels, mouse hole, fridge door timer and hit check), `SRMouseHole`, `SRFridge`.
+  - `SRCheese` has a `levelMask` (which level(s) or multiplayer it belongs to) and hides its glow when inactive. `SRGame` activates only the current set, and in single player hands cheese-complete and catches to the director instead of ending the round.
+  - `SRCatBot` takes per-level speed / sight, freezes during panels and is blind during invulnerability.
+  - `SRHud` shows the level, a health bar, the fridge-door warning and the level panels in single player.
+  - `SRBuild`: 8 street cheese spots + 6 fridge food spots with masks, three cat bots (west alley, north sidewalk, east alley), the mouse hole with an alcove, gate and two levers at the east end of the alley, and a grey-box fridge (three shelf levels with ramps, cover blocks, swinging door with a spotlight, doorway blocker). `SRBlock` leaves the alley clear of crates past x 100.
+- Result: Single player gets a new structure: a linear run Street 1-3, then the fridge, then Fridge 1-3, with health (50, -10 per hit) instead of round-based cat wins. Street threat = cat bots (more, faster, farther-seeing per level); fridge threat = timed door light (hide behind cover). Multiplayer rules are unchanged.
+
+## Interaction 007 — Animated rat model on the player
+
+- Date: 2026-11-16
+- Who asked: student
+- Request: Connect the imported rat-animated package to the player.
+- What changed: Unpacked `RAT.fbx` from `rat-animated/source/RAT.zip` (the zip itself cannot be imported). `SRBuild` now sets the FBX to Legacy animation with its one clip looping, marks `Rat_NRM.png` as a normal map, builds a `RatModel` material from the package textures, and replaces the rat capsule in the player prefab with the skinned model (0.48 m nose to tail, centred, feet on the ground). New `SRRatAnim` plays the run cycle at a rate matched to how fast the rat is actually moving and returns to the first frame when it stops. `SRRole` uses lighter A/B tints when the body is textured.
+- Result: Verb and win/loss unchanged. Rats are now visibly animated rats instead of capsules (seen by other players and the cat; your own rat stays hidden in first person).
