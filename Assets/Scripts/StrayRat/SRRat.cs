@@ -100,6 +100,22 @@ namespace StrayRat
         // ── E：近处有拉杆就拉拉杆，否则收奶酪 ────────────────────────────
         private void TryContext()
         {
+            // 手里已经有一块：E 只做一件事 —— 放进下水道的窝里。
+            if (_role.Carrying)
+            {
+                SRCheeseStash stash = SRCheeseStash.Active;
+                if (stash != null &&
+                    Vector3.Distance(stash.transform.position, transform.position) <= stash.StoreRadius)
+                {
+                    RequestStoreServerRpc();
+                    return;
+                }
+
+                SRHud hud = SRHud.Instance;
+                if (hud != null) hud.Toast("TAKE IT TO THE SEWER STASH");
+                return;
+            }
+
             Interactable nearestLever = null;
             float leverDistance = interactRange;
             foreach (Interactable candidate in FindObjectsOfType<Interactable>())
@@ -113,6 +129,18 @@ namespace StrayRat
             }
 
             SRCheese nearestCheese = FindNearestCheese(out float cheeseDistance);
+            SRManhole manhole = SRManhole.Nearest(transform.position, interactRange);
+            float manholeDistance = manhole != null
+                ? Vector3.Distance(manhole.transform.position, transform.position)
+                : float.MaxValue;
+
+            // 井盖让给更近的奶酪：否则站在井盖上就永远捡不到脚边那块。
+            if (manhole != null && manholeDistance <= leverDistance &&
+                (nearestCheese == null || manholeDistance < cheeseDistance))
+            {
+                RequestTravelServerRpc(manhole.Id);
+                return;
+            }
 
             // 拉杆更近就先拉拉杆：门后的奶酪要靠两个人一起开门才拿得到。
             if (nearestLever != null && (nearestCheese == null || leverDistance < cheeseDistance))
@@ -121,10 +149,75 @@ namespace StrayRat
                 return;
             }
 
-            if (nearestCheese == null || cheeseDistance > pickupRange) return;
+            if (nearestCheese == null || cheeseDistance > pickupRange)
+            {
+                // 附近没有奶酪，才轮到店里的食物：站在肉店柜台前按 E，就是啃一口。
+                SRFood food = SRFood.Nearest(transform.position, interactRange);
+                if (food != null && Vector3.Distance(food.transform.position, transform.position) <= food.EatRange)
+                {
+                    RequestEatServerRpc(food.NetworkObjectId);
+                }
+
+                return;
+            }
+
             if (_role.Caught) return;
 
             RequestCheeseServerRpc(nearestCheese.NetworkObjectId);
+        }
+
+        // ── 食物：在店里偷吃一口 ───────────────────────────────────────
+        [ServerRpc]
+        private void RequestEatServerRpc(ulong foodObjectId, ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (_role == null || !_role.IsRat || _role.Caught || _role.Eating) return;
+
+            NetworkManager manager = NetworkManager.Singleton;
+            if (manager == null || manager.SpawnManager == null) return;
+            if (!manager.SpawnManager.SpawnedObjects.TryGetValue(foodObjectId, out NetworkObject obj)) return;
+            if (obj == null) return;
+
+            SRFood food = obj.GetComponent<SRFood>();
+            if (food == null) return;
+
+            food.ServerEat(_role);
+        }
+
+        // ── 井盖：申请下去 / 上来 ───────────────────────────────────────
+        [ServerRpc]
+        private void RequestTravelServerRpc(int manholeId, ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (_role == null || !_role.IsRat) return;
+
+            SRManhole manhole = SRManhole.ById(manholeId);
+            if (manhole == null) return;
+
+            // 猫钻不过井盖 —— 这一条是「下水道能躲猫」的全部实现。
+            if (manhole.RatsOnly && !_role.IsRat) return;
+
+            // 距离用服务器的坐标复算：客户端改本地位置也钻不进来。
+            if (Vector3.Distance(manhole.transform.position, transform.position) > manhole.Radius + 0.9f) return;
+
+            SRGame game = SRGame.Instance;
+            if (game == null) return;
+
+            game.ServerTeleport(_role, manhole.TargetPosition, manhole.TargetYaw);
+            Debug.Log("[SR] " + _role.RoleLabel + " 走 " + manhole.Label + " → " + manhole.TargetPosition);
+        }
+
+        // ── 储物窝：把嘴里的奶酪放下 ───────────────────────────────────
+        [ServerRpc]
+        private void RequestStoreServerRpc(ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (_role == null || !_role.IsRat || _role.Caught || !_role.Carrying) return;
+
+            SRGame game = SRGame.Instance;
+            if (game == null) return;
+
+            game.ServerCheeseStored(_role);
         }
 
         private SRCheese FindNearestCheese(out float distance)
@@ -168,13 +261,22 @@ namespace StrayRat
             }
 
             SRGame game = SRGame.Instance;
-            if (game != null) game.ServerCheeseCollected(cheese, rpcParams.Receive.SenderClientId);
+            if (game == null) return;
+
+            // 单人关卡：碰到就算收走（关卡流程只关心「还剩几块」）。
+            // 联机：先叼起来，送到下水道的窝里才算 —— 中间那段路是可以被猫截住的。
+            if (game.SinglePlayer) game.ServerCheeseCollected(cheese, rpcParams.Receive.SenderClientId);
+            else game.ServerCheesePickedUp(cheese, rpcParams.Receive.SenderClientId);
         }
 
         // ── 脚步声：本机上报，服务器决定猫听不听得到 ────────────────────
         private void ReportFootsteps()
         {
             if (_role.Caught) return;
+
+            // 下水道里没有「地板传声」：在管道里跑，地面上的猫听不见。
+            // 这是「老鼠能躲进下水道」的另一半 —— 猫不但进不来，也听不到。
+            if (transform.position.y < -1f) return;
 
             // 用「这一帧真的移动了多远」判速度，而不是 SRMover.CurrentSpeed ——
             // 后者是配置出来的基础移速（恒等于 4.2），拿它做判断会让站着不动也一直出声。
@@ -191,7 +293,8 @@ namespace StrayRat
             _soundTimer = 0f;
 
             // 冲刺时发出更响的一声：快，但把自己暴露得更明显。
-            float loudness = _role.Sprinting ? 1f : 0.55f;
+            // 叼着奶酪也一样 —— 这就是「跑这一趟有风险」的代价。
+            float loudness = _role.Sprinting || _role.Carrying ? 1f : 0.55f;
             ReportSoundServerRpc(loudness);
         }
 

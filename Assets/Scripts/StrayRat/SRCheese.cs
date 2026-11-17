@@ -1,5 +1,5 @@
-// @role 一块奶酪：collected 是服务器拥有的持久状态 —— 被收走后所有屏幕都隐藏它，后加入的玩家一落地看到的就是正确结果。
-// @calls SRRat SRGame
+// @role 一块奶酪的三态：地上 / 被老鼠叼着 / 已存进下水道。服务器写，所有屏幕据此显示或隐藏。
+// @calls SRRat SRGame SRCheeseStash
 // @tune BobHeight:float:0-0.5:上下浮动幅度（米），纯本地表现
 // @tune SpinDegreesPerSecond:float:0-180:自转速度（度/秒），让奶酪在暗处更显眼
 
@@ -9,13 +9,20 @@ using UnityEngine;
 namespace StrayRat
 {
     /// <summary>
-    /// 一块奶酪。状态只有一格：<c>collected</c>。
+    /// 一块奶酪。状态是三选一：<c>Ground</c> / <c>Carried</c> / <c>Stored</c>。
     ///
-    /// 为什么不是「事件」：如果有人中途加入，他必须看到「这块已经没了」，
-    /// 所以它必须是状态（NetworkVariable），而不是一次性事件。
+    /// 为什么是状态而不是事件：中途加入的玩家必须看到「这块已经被人叼走了」「这块已经存进窝里」，
+    /// 所以它必须是 NetworkVariable，而不是一次性事件。
+    ///
+    /// 被叼着的奶酪在所有屏幕上都是隐藏的（包括叼它的那只老鼠自己 —— 第一人称看不见自己），
+    /// 玩家的「我手上有一块」由 HUD 负责表达。
     /// </summary>
     public sealed class SRCheese : NetworkBehaviour
     {
+        public const int StateGround = 0;
+        public const int StateCarried = 1;
+        public const int StateStored = 2;
+
         [Header("Stray Rat")]
         [Tooltip("上下浮动幅度（米）。只影响本机表现，不参与判定。")]
         [SerializeField] private float bobHeight = 0.06f;
@@ -28,65 +35,117 @@ namespace StrayRat
 
         public int LevelMask => levelMask;
 
-        private readonly NetworkVariable<bool> _collected = new NetworkVariable<bool>(
-            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private readonly NetworkVariable<int> _state = new NetworkVariable<int>(
+            StateGround, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         private Renderer[] _renderers;
+        private Collider[] _colliders;
+        private Light[] _lights;
         private float _phase;
         private float _baseY;
 
-        public bool Collected => _collected.Value;
+        /// <summary>不在地上了（被叼着或已存好）。拾取、嗅探、报点都会跳过它。</summary>
+        public bool Collected => _state.Value != StateGround;
+
+        public int State => _state.Value;
 
         public override void OnNetworkSpawn()
         {
             _renderers = GetComponentsInChildren<Renderer>(true);
+            _colliders = GetComponentsInChildren<Collider>(true);
+            _lights = GetComponentsInChildren<Light>(true);
+
             _phase = Random.Range(0f, Mathf.PI * 2f);
             _baseY = transform.localPosition.y;
 
-            _collected.OnValueChanged += HandleCollectedChanged;
-            ApplyCollected(_collected.Value);
+            _state.OnValueChanged += HandleStateChanged;
+            ApplyState(_state.Value);
         }
 
         public override void OnNetworkDespawn()
         {
-            _collected.OnValueChanged -= HandleCollectedChanged;
+            _state.OnValueChanged -= HandleStateChanged;
         }
 
-        /// <summary>服务器：把这块奶酪标记为已被收走。</summary>
+        // ── 服务器 ─────────────────────────────────────────────────────
+        /// <summary>服务器：把这块奶酪标记为已被收走。单人关卡沿用这个语义（收走 = 存好）。</summary>
         public void SetServerCollected(bool collected)
         {
-            if (!IsServer) return;
-            _collected.Value = collected;
-            ApplyCollected(collected);
+            SetServerState(collected ? StateStored : StateGround);
         }
 
-        private void HandleCollectedChanged(bool previous, bool current) => ApplyCollected(current);
+        /// <summary>服务器：被某只老鼠叼起来。</summary>
+        public void SetServerCarried() => SetServerState(StateCarried);
 
-        private void ApplyCollected(bool collected)
+        /// <summary>服务器：已经放进下水道的储物窝。</summary>
+        public void SetServerStored() => SetServerState(StateStored);
+
+        /// <summary>
+        /// 服务器：老鼠被抓 / 掉线，奶酪掉在原地。
+        /// 位置要跟着变，所以得单独走一条 RPC —— 这块奶酪没有 NetworkTransform（它平时不动）。
+        /// </summary>
+        public void SetServerDropped(Vector3 position)
         {
+            if (!IsServer) return;
+
+            transform.position = position;
+            _baseY = transform.localPosition.y;
+            SetServerState(StateGround);
+            PlaceClientRpc(position);
+        }
+
+        public void SetServerState(int state)
+        {
+            if (!IsServer) return;
+            _state.Value = state;
+            ApplyState(state);
+        }
+
+        [ClientRpc]
+        private void PlaceClientRpc(Vector3 position)
+        {
+            transform.position = position;
+            _baseY = transform.localPosition.y;
+        }
+
+        // ── 表现 ───────────────────────────────────────────────────────
+        private void HandleStateChanged(int previous, int current) => ApplyState(current);
+
+        private void ApplyState(int state)
+        {
+            bool onGround = state == StateGround;
+
             if (_renderers != null)
             {
                 foreach (Renderer r in _renderers)
                 {
-                    if (r != null) r.enabled = !collected;
+                    if (r != null) r.enabled = onGround;
                 }
             }
 
-            foreach (Collider c in GetComponentsInChildren<Collider>(true))
+            if (_colliders != null)
             {
-                if (c != null) c.enabled = !collected;
+                foreach (Collider c in _colliders)
+                {
+                    if (c != null) c.enabled = onGround;
+                }
             }
 
-            // 光点也要跟着灭：不上场的奶酪不该在地上留一团亮斑。
-            foreach (Light l in GetComponentsInChildren<Light>(true))
+            // 光点也要跟着灭：不在场上的奶酪不该在地上留一团亮斑。
+            if (_lights != null)
             {
-                if (l != null) l.enabled = !collected;
+                foreach (Light l in _lights)
+                {
+                    if (l != null) l.enabled = onGround;
+                }
             }
+
+            if (onGround) _baseY = transform.localPosition.y;
         }
 
         private void Update()
         {
-            if (_collected.Value) return;
+            if (_state.Value != StateGround) return;
 
             // 纯本地表现：转一点、浮一点，暗街区里才看得见。
             transform.Rotate(Vector3.up, spinDegreesPerSecond * Time.deltaTime, Space.World);

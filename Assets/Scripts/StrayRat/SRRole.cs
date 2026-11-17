@@ -30,6 +30,9 @@ namespace StrayRat
         [Tooltip("猫的身体（Cat.obj 的实例）。未指定时不显示。")]
         [SerializeField] private GameObject catBody;
 
+        [Tooltip("叼在嘴边的奶酪。只显示在别人的屏幕上 —— 自己第一人称看不到自己，改由 HUD 提示。")]
+        [SerializeField] private GameObject carryVisual;
+
         [Tooltip("冲刺最长持续时间（秒）。设为 0 等于关闭冲刺。")]
         [SerializeField] private float sprintMaxSeconds = 3.5f;
 
@@ -51,6 +54,18 @@ namespace StrayRat
         private readonly NetworkVariable<float> _stamina = new NetworkVariable<float>(
             0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        // 手上有没有奶酪。数量最多一块，所以是 bool 而不是 id：
+        // 别人只需要「他叼着东西」这个事实，具体是哪一块只有服务器关心。
+        private readonly NetworkVariable<bool> _carrying = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        // 正在偷吃：嚼的这一秒多站住不动。猫在这时扑过来是最划算的。
+        private readonly NetworkVariable<bool> _eating = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        // 服务器专用：手里到底拿着哪一块。客户端读了也没用。
+        private SRCheese _serverCarried;
+
         private float _staminaServer;
         private float _pushTimer;
         private bool _sprintWanted;
@@ -69,6 +84,15 @@ namespace StrayRat
         public bool IsGhost => IsRat && _caught.Value;
         public bool Sprinting => _sprinting.Value;
         public float Stamina => _stamina.Value;
+
+        /// <summary>手上是否叼着一块奶酪（要送去下水道）。</summary>
+        public bool Carrying => _carrying.Value;
+
+        /// <summary>正在偷吃：此时不能移动，HUD 会显示进度提示。</summary>
+        public bool Eating => _eating.Value;
+
+        /// <summary>服务器专用：手上那块奶酪。客户端拿到的是 null。</summary>
+        public SRCheese ServerCarried => _serverCarried;
         public float SprintMaxSeconds => sprintMaxSeconds;
 
         /// <summary>耐力百分比 0…1，HUD 用。</summary>
@@ -93,18 +117,41 @@ namespace StrayRat
         {
             _role.OnValueChanged += HandleRoleChanged;
             _caught.OnValueChanged += HandleCaughtChanged;
+            _carrying.OnValueChanged += HandleCarryingChanged;
 
             _staminaServer = sprintMaxSeconds;
             if (IsServer) _stamina.Value = _staminaServer;
 
             ApplyRole();
             ApplyCaught();
+            ApplyCarry();
         }
 
         public override void OnNetworkDespawn()
         {
             _role.OnValueChanged -= HandleRoleChanged;
             _caught.OnValueChanged -= HandleCaughtChanged;
+            _carrying.OnValueChanged -= HandleCarryingChanged;
+
+            // 人掉线了，嘴里的奶酪不能跟着一起消失 —— 掉在他最后站的地方，别人还能去捡。
+            if (IsServer && _serverCarried != null)
+            {
+                SRCheese dropped = _serverCarried;
+                _serverCarried = null;
+                dropped.SetServerDropped(transform.position);
+            }
+        }
+
+        /// <summary>服务器：把一块奶酪塞进他嘴里（传 null = 放下）。</summary>
+        public void ServerSetCarried(SRCheese cheese)
+        {
+            if (!IsServer) return;
+
+            _serverCarried = cheese;
+            bool carrying = cheese != null;
+            if (_carrying.Value != carrying) _carrying.Value = carrying;
+
+            ApplyCarry();
         }
 
         /// <summary>服务器：分配角色。0 表示还没分配。</summary>
@@ -151,6 +198,26 @@ namespace StrayRat
         [ServerRpc]
         private void RequestSprintServerRpc(bool wanted) => _sprintWanted = wanted;
 
+        /// <summary>服务器：开始 / 结束偷吃。</summary>
+        public void ServerSetEating(bool eating)
+        {
+            if (!IsServer) return;
+            if (_eating.Value == eating) return;
+
+            _eating.Value = eating;
+            if (eating) _sprinting.Value = false;
+        }
+
+        /// <summary>服务器：回一段耐力（吃东西）。fraction 是冲刺条上限的比例。</summary>
+        public void ServerRefillStamina(float fraction)
+        {
+            if (!IsServer) return;
+
+            _staminaServer = Mathf.Clamp(
+                _staminaServer + sprintMaxSeconds * Mathf.Clamp01(fraction), 0f, sprintMaxSeconds);
+            _stamina.Value = _staminaServer;
+        }
+
         /// <summary>服务器：回合开始时把耐力回满。</summary>
         public void ServerResetStamina()
         {
@@ -168,6 +235,7 @@ namespace StrayRat
             // 所以客户端即使按住 Shift 也没有权力自己变快。
             bool canSprint = _sprintWanted
                              && !_caught.Value
+                             && !_eating.Value
                              && HasRole
                              && sprintMaxSeconds > 0f
                              && _staminaServer > 0.02f;
@@ -187,6 +255,7 @@ namespace StrayRat
 
         private void HandleRoleChanged(int previous, int current) => ApplyRole();
         private void HandleCaughtChanged(bool previous, bool current) => ApplyCaught();
+        private void HandleCarryingChanged(bool previous, bool current) => ApplyCarry();
 
         private void ApplyRole()
         {
@@ -206,6 +275,7 @@ namespace StrayRat
             {
                 if (ratBody != null) ratBody.SetActive(false);
                 if (catBody != null) catBody.SetActive(false);
+                ApplyCarry();
                 return;
             }
 
@@ -233,6 +303,14 @@ namespace StrayRat
             // 只改颜色、不动位置，避免破坏预制体里身体的高度。
             if (_bodyRenderer == null || IsOwner) return;
             _bodyRenderer.material.color = _caught.Value ? ghostColor : _baseColor;
+        }
+
+        private void ApplyCarry()
+        {
+            if (carryVisual == null) return;
+
+            // 只给「别人」看：自己的第一人称看不到自己的身体，奶酪也没必要挂在镜头前挡视线。
+            carryVisual.SetActive(_carrying.Value && !IsOwner);
         }
     }
 }

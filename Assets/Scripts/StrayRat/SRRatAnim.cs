@@ -9,13 +9,15 @@ using UnityEngine;
 namespace StrayRat
 {
     /// <summary>
-    /// 挂在 RatBody 上。模型用的是 Legacy 动画（SRBuild 导入时设好、并设成循环），
-    /// 这里只调 <see cref="AnimationState.speed"/>：走得快放得快，停下来就回到第一帧不动。
+    /// 挂在 RatBody 上。RAT.fbx 是以 Generic 方式导入的（它的 clip 不是 legacy，
+    /// 塞不进 Animation 组件），所以这里优先用 Animator 的 speed 调速；
+    /// 万一以后换成 legacy 模型，仍能退回 Animation 那条分支。
     /// 速度从位移算，不读 SRMover —— 别的玩家的老鼠在本机只有同步过来的 transform。
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class SRRatAnim : MonoBehaviour
     {
+        private static readonly int RunHash = Animator.StringToHash("Run");
         [Tooltip("动画按 1 倍速播放时对应的移动速度（米/秒）。老鼠走路 2.6。")]
         [SerializeField] private float referenceSpeed = 2.6f;
 
@@ -27,6 +29,8 @@ namespace StrayRat
 
         private Animation _anim;
         private AnimationState _state;
+        private Animator _animator;
+        private bool _wasMoving;
         private Vector3 _lastPos;
         private float _speed;
 
@@ -34,6 +38,8 @@ namespace StrayRat
         {
             _anim = GetComponentInChildren<Animation>(true);
             _state = null;
+            _animator = null;
+
             if (_anim != null && _anim.clip != null)
             {
                 _state = _anim[_anim.clip.name];
@@ -44,14 +50,29 @@ namespace StrayRat
                     _state.speed = 0f;
                 }
             }
+            else
+            {
+                _animator = GetComponentInChildren<Animator>(true);
+                if (_animator != null && _animator.runtimeAnimatorController != null)
+                {
+                    // 用 "Run" 这个名字去找状态：控制器是 SRBuild 生成的，只有一个状态。
+                    _animator.speed = 0f;
+                    _animator.Play(RunHash, 0, 0f);
+                }
+                else
+                {
+                    _animator = null;
+                }
+            }
 
+            _wasMoving = false;
             _lastPos = transform.position;
             _speed = 0f;
         }
 
         private void LateUpdate()
         {
-            if (_state == null) return;
+            if (_state == null && _animator == null) return;
 
             float dt = Mathf.Max(Time.deltaTime, 1e-4f);
             Vector3 delta = transform.position - _lastPos;
@@ -67,12 +88,27 @@ namespace StrayRat
 
             if (_speed < stopSpeed)
             {
-                _state.speed = 0f;
-                _state.time = Mathf.Lerp(_state.time, 0f, 1f - Mathf.Exp(-8f * dt));
+                if (_wasMoving)
+                {
+                    // 停下来回到第一帧的站姿；每帧都 Play 会把过渡打断，所以只在切换时做一次。
+                    _wasMoving = false;
+                    if (_animator != null) _animator.Play(RunHash, 0, 0f);
+                }
+
+                if (_state != null)
+                {
+                    _state.speed = 0f;
+                    _state.time = Mathf.Lerp(_state.time, 0f, 1f - Mathf.Exp(-8f * dt));
+                }
+                if (_animator != null) _animator.speed = 0f;
                 return;
             }
 
-            _state.speed = Mathf.Clamp(_speed / Mathf.Max(0.1f, referenceSpeed), 0.3f, maxPlaybackRate);
+            _wasMoving = true;
+            float rate = Mathf.Clamp(_speed / Mathf.Max(0.1f, referenceSpeed), 0.3f, maxPlaybackRate);
+
+            if (_state != null) _state.speed = rate;
+            if (_animator != null) _animator.speed = rate;
         }
     }
 }

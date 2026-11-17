@@ -67,6 +67,8 @@ namespace StrayRat.EditorTools
             // 街道尽头的灭点：远景天际线有没有把「空天」填住
             Shot("12_horizon", new Vector3(96f, 1.9f, -1.2f), new Vector3(220f, 9f, 4f), 72f);
 
+            ShotShops();
+
             // 两位主角的实际尺寸：老鼠 30 公分、猫 42 公分，站在人行道上做参照
             ShotCharacters();
 
@@ -111,6 +113,85 @@ namespace StrayRat.EditorTools
 
             Object.DestroyImmediate(rat);
             Object.DestroyImmediate(cat);
+        }
+
+        /// <summary>
+        /// 两间可进入的店：街上正视、店里看向里、店里回头看门口。
+        /// 这三张是「门到底通不通」和「货架上的东西像不像」的唯一判据 ——
+        /// 光看代码里有没有 Box 是分辨不出「门被堵住」的。
+        /// </summary>
+        private static void ShotShops()
+        {
+            float mx = (SRBlock.Market.x + SRBlock.Market.y) * 0.5f;
+            float bx = (SRBlock.Butcher.x + SRBlock.Butcher.y) * 0.5f;
+            float eye = SRBlock.CurbHeight + SRBuild.RatEyeHeight;
+
+            Shot("20_market_street", new Vector3(mx, eye, 1.6f), new Vector3(mx, 1.35f, 6.6f), 72f);
+            Shot("21_market_door", new Vector3(mx, eye, 4.0f), new Vector3(mx, 1.25f, 6.6f), 72f);
+            Shot("22_market_in", new Vector3(mx, 1.35f, 8.1f), new Vector3(mx, 1.05f, 14.6f), 72f);
+            Shot("23_market_out", new Vector3(mx, 1.35f, 12.4f), new Vector3(mx, 1.20f, 6.2f), 72f);
+
+            // 自动门：关着 / 开着各一张。站位就是玩家走到门口的位置。
+            var doors = Object.FindObjectsOfType<SRAutoDoor>();
+            if (doors.Length > 0)
+            {
+                foreach (var d in doors) d.ForceOpen(false);
+                Shot("27_door_closed", new Vector3(mx, eye, 3.9f), new Vector3(mx, 1.10f, 6.6f), 72f);
+                foreach (var d in doors) d.ForceOpen(true);
+                Shot("28_door_open", new Vector3(mx, eye, 3.9f), new Vector3(mx, 1.10f, 6.6f), 72f);
+                Shot("29_door_open_in", new Vector3(mx + 1.1f, eye + 0.6f, 5.2f), new Vector3(mx, 1.10f, 6.6f), 72f);
+                foreach (var d in doors) d.ForceOpen(false);
+            }
+            else
+            {
+                Debug.LogWarning("[SR] 场景里没有 SRAutoDoor，自动门没生成？");
+            }
+
+            Shot("24_butcher_street", new Vector3(bx, eye, 1.6f), new Vector3(bx, 1.35f, 6.6f), 72f);
+            Shot("25_butcher_in", new Vector3(bx, 1.35f, 8.1f), new Vector3(bx, 1.15f, 14.6f), 72f);
+            Shot("26_butcher_counter", new Vector3(bx - 1.7f, 0.85f, 9.6f), new Vector3(bx + 1.3f, 1.00f, 10.8f), 62f);
+        }
+
+        /// <summary>
+        /// 诊断：把自动门那棵树的每个节点（局部位置 / 局部缩放 / 世界包围盒）打出来。
+        /// 「门扇大得离谱」这种问题在图上只能看到一根柱子，看不出是哪一层缩放错了。
+        /// </summary>
+        [MenuItem("Stray Rat/Probe Auto Doors (batch)", false, 21)]
+        public static void Probe()
+        {
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            var doors = Object.FindObjectsOfType<SRAutoDoor>();
+            Debug.Log("[PROBE] 自动门 " + doors.Length + " 樘");
+            foreach (var d in doors)
+            {
+                Debug.Log("[PROBE] door at " + d.transform.position.ToString("F3")
+                          + " travel=" + d.travel + " hw=" + d.halfWidth);
+                foreach (Transform t in d.GetComponentsInChildren<Transform>(true))
+                {
+                    var r = t.GetComponent<Renderer>();
+                    string b = "-";
+                    if (r != null)
+                    {
+                        Bounds wb = r.bounds;
+                        b = "wb=" + wb.min.ToString("F2") + ".." + wb.max.ToString("F2");
+                    }
+                    Debug.Log("[PROBE]   " + t.name
+                              + " localPos=" + t.localPosition.ToString("F3")
+                              + " localScale=" + t.localScale.ToString("F3")
+                              + " lossy=" + t.lossyScale.ToString("F3")
+                              + " " + b);
+                }
+            }
+
+            // 画面上那根柱子到底是什么：沿视线打一条射线，按距离列出所有命中
+            var origin = new Vector3(24.25f, 0.40f, 5.9f);
+            var dir = (new Vector3(24.25f, 1.10f, 9f) - origin).normalized;
+            foreach (RaycastHit h in Physics.RaycastAll(origin, dir, 12f))
+            {
+                Debug.Log("[PROBE] hit " + h.collider.name + " @ " + h.distance.ToString("F2")
+                          + " point=" + h.point.ToString("F2"));
+            }
+            EditorApplication.Exit(0);
         }
 
         private static void Shot(string name, Vector3 pos, Vector3 look, float fov)

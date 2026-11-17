@@ -109,6 +109,25 @@ namespace StrayRat
             _toastUntil = Time.time + toastSeconds;
         }
 
+        // 黑场：传送、重生这类硬切用。画在 OnGUI 的最后，盖在所有界面之上。
+        private static float _fadeUntil;
+        private static float _fadeSeconds = 1f;
+
+        /// <summary>闪一下黑，seconds 秒内从全黑褪回正常。</summary>
+        public static void Fade(float seconds)
+        {
+            _fadeSeconds = Mathf.Max(0.05f, seconds);
+            _fadeUntil = Time.time + _fadeSeconds;
+        }
+
+        private static float FadeAlpha()
+        {
+            float left = _fadeUntil - Time.time;
+            if (left <= 0f) return 0f;
+
+            return Mathf.Clamp01(left / _fadeSeconds);
+        }
+
         public void ShowRoundEnd(int winner)
         {
             // 谁赢已经在 SRGame.Winner 这个 NetworkVariable 里，HUD 直接读就行，
@@ -280,6 +299,19 @@ namespace StrayRat
 
         // ── 入口 ───────────────────────────────────────────────────────
         private void OnGUI()
+        {
+            DrawHud();
+
+            // 黑场画在最上面：它要盖住 HUD，而不是被 HUD 盖住。
+            float alpha = FadeAlpha();
+            if (alpha <= 0f) return;
+
+            GUI.color = new Color(0f, 0f, 0f, alpha);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+        }
+
+        private void DrawHud()
         {
             EnsureLook();
 
@@ -515,6 +547,8 @@ namespace StrayRat
             DrawGhostBanner(me, w, h, k);
             DrawChatInput(me, w, h, k);
             DrawChatLog(w, h, k);
+            DrawSewerPrompts(me, w, h, k);
+            DrawGuide(me, w, h, k);
             DrawKeyHints(me, w, h, k);
 
             DrawToasts(k);
@@ -750,6 +784,311 @@ namespace StrayRat
             }
         }
 
+        /// <summary>
+        /// 下水道相关提示，一次只说一句（最要紧的那句）：
+        /// 在窝边 → 能存；叼着但不在窝边 → 该往哪走；站在井盖上 → 能钻；在地下 → 猫追不进来。
+        /// </summary>
+        /// <summary>
+        /// 交互提示：这类字多半压在明亮的地板 / 货架上，纯色字根本读不出来。
+        /// 给它一块暗底 + 左侧一道强调色，和下面那块 NEXT 面板用同一套视觉。
+        /// </summary>
+        private void Prompt(float cx, float top, string text, int size, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+
+            GUIStyle st = Style(size, color, TextAnchor.MiddleCenter);
+            Vector2 sz = st.CalcSize(new GUIContent(text));
+            float px = 16f, py = 6f;
+            var plate = new Rect(cx - sz.x * 0.5f - px, top - py, sz.x + px * 2f, sz.y + py * 2f);
+
+            GUI.color = new Color(0.03f, 0.03f, 0.025f, 0.60f);
+            GUI.DrawTexture(plate, Texture2D.whiteTexture);
+            GUI.color = new Color(color.r, color.g, color.b, 0.85f);
+            GUI.DrawTexture(new Rect(plate.x, plate.y, 3f, plate.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            GUI.Label(new Rect(cx - sz.x * 0.5f, top, sz.x + 2f, sz.y), text, st);
+        }
+
+        private void DrawSewerPrompts(SRRole me, float w, float h, float k)
+        {
+            if (me == null) return;
+
+            float y = h - 96f * k;
+
+            // 猫走到井盖上：明说「你钻不进去」，不然玩家会一直按 E 试。
+            if (me.IsCat)
+            {
+                SRManhole hole = SRManhole.Nearest(me.transform.position, 2.4f);
+                if (hole != null)
+                {
+                    Prompt(w * 0.5f, y, "TOO NARROW FOR A CAT", Mathf.RoundToInt(22f * k), InkDim);
+                }
+                return;
+            }
+
+            if (!me.IsRat) return;
+
+            if (me.Carrying)
+            {
+                SRCheeseStash stash = SRCheeseStash.Active;
+                bool atStash = stash != null &&
+                               Vector3.Distance(stash.transform.position, me.transform.position) <= stash.StoreRadius;
+
+                if (atStash)
+                {
+                    Prompt(w * 0.5f, y, "E   STORE THE CHEESE", Mathf.RoundToInt(26f * k), Accent);
+                    return;
+                }
+
+                Prompt(w * 0.5f, y, "CARRYING CHEESE  ·  TAKE IT DOWN THE MANHOLE",
+                    Mathf.RoundToInt(24f * k), Accent);
+                return;
+            }
+
+            if (me.Eating)
+            {
+                Prompt(w * 0.5f, y, "EATING  ·  STAND STILL", Mathf.RoundToInt(24f * k), Accent);
+                return;
+            }
+
+            // 店里的食物：站在货架 / 柜台前按 E 就是啃一口。
+            SRFood nearFood = SRFood.Nearest(me.transform.position, 1.9f);
+            if (nearFood != null)
+            {
+                Prompt(w * 0.5f, y, "E   EAT", Mathf.RoundToInt(26f * k), Accent);
+                return;
+            }
+
+            SRManhole manhole = SRManhole.Nearest(me.transform.position, 2.2f);
+            if (manhole != null)
+            {
+                Prompt(w * 0.5f, y, manhole.IsExit ? "E   CLIMB OUT" : "E   ENTER THE SEWER",
+                    Mathf.RoundToInt(26f * k), Accent);
+                return;
+            }
+
+            if (SRSewerAtmosphere.LocalInside)
+            {
+                Prompt(w * 0.5f, y, "THE SEWER  ·  THE CAT CANNOT FOLLOW YOU",
+                    Mathf.RoundToInt(20f * k), new Color(0.70f, 0.82f, 0.78f, 0.95f));
+            }
+        }
+
+        /// <summary>
+        /// 半透明提示框：这一步该干什么，以及猎物 / 危险在哪。
+        ///
+        /// 为什么要有它：三个玩家各在一处，屏幕角落那几行数字说明不了「现在往哪走」。
+        /// 一局里最容易卡住的三个时刻 —— 开局不知道去哪找奶酪、叼着奶酪忘了要下井、
+        /// 猫不知道人跑哪去了 —— 都被这两行字覆盖掉。
+        ///
+        /// 样式沿用标题页：半透明深底 + 顶部一道琥珀色细线 + KindlyCrunch 字。
+        /// </summary>
+        private void DrawGuide(SRRole me, float w, float h, float k)
+        {
+            if (me == null || !me.HasRole) return;
+
+            string step, sub, threat = null;
+            Color threatColor = InkDim;
+
+            if (me.IsCat)
+            {
+                SRRole prey = NearestRole(me.transform.position, false);
+                SRRole carrier = CarryingRat();
+
+                step = carrier != null
+                    ? "CUT OFF " + carrier.RoleLabel.ToUpperInvariant() + " — IT HAS CHEESE"
+                    : "HUNT THE RATS";
+
+                sub = prey != null
+                    ? "NEAREST RAT  " + DistanceLine(me.transform.position, prey.transform.position)
+                    : "PATROL THE BLOCK";
+
+                // 老鼠钻进下水道时，猫做不了任何事 —— 直接说出来，别让他站在井盖上发呆。
+                SRRole hidden = UndergroundRat();
+                if (hidden != null)
+                {
+                    threat = hidden.RoleLabel.ToUpperInvariant() + " IS IN THE SEWER";
+                    threatColor = InkDim;
+                }
+            }
+            else if (me.Caught)
+            {
+                step = "SCOUT FOR YOUR PARTNER";
+                sub = "PRESS Q TO MARK THE NEAREST CHEESE";
+            }
+            else if (me.Eating)
+            {
+                step = "EATING";
+                sub = "STAND STILL  ·  STAMINA COMING BACK";
+            }
+            else if (me.Carrying)
+            {
+                SRCheeseStash stash = SRCheeseStash.Active;
+                bool atStash = stash != null &&
+                               Vector3.Distance(stash.transform.position, me.transform.position) <= stash.StoreRadius;
+
+                if (atStash)
+                {
+                    step = "PUT IT IN THE NEST";
+                    sub = "PRESS E";
+                }
+                else if (SRSewerAtmosphere.LocalInside)
+                {
+                    step = "TAKE IT TO THE NEST";
+                    sub = stash != null
+                        ? "NEST  " + DistanceLine(me.transform.position, stash.transform.position)
+                        : "FOLLOW THE TUNNEL";
+                }
+                else
+                {
+                    SRManhole hole = SRManhole.NearestTo(me.transform.position, isExit: false);
+                    step = "STORE THE CHEESE IN THE SEWER";
+                    sub = hole != null
+                        ? "MANHOLE  " + DistanceLine(me.transform.position, hole.transform.position)
+                        : "FIND A MANHOLE";
+                }
+            }
+            else if (SRSewerAtmosphere.LocalInside)
+            {
+                SRManhole exit = SRManhole.NearestTo(me.transform.position, isExit: true);
+                step = "CLIMB OUT AND FIND A CHEESE";
+                sub = exit != null
+                    ? "LADDER  " + DistanceLine(me.transform.position, exit.transform.position)
+                    : "FOLLOW THE LADDER";
+            }
+            else
+            {
+                SRCheese cheese = NearestCheese(me.transform.position);
+                SRFood food = SRFood.Nearest(me.transform.position, 3.2f);
+
+                if (food != null && me.Stamina01 < 0.45f)
+                {
+                    step = "EAT SOMETHING";
+                    sub = "PRESS E  ·  IT REFILLS YOUR STAMINA";
+                }
+                else
+                {
+                    step = "FIND A CHEESE";
+                    sub = cheese != null
+                        ? "NEAREST  " + DistanceLine(me.transform.position, cheese.transform.position)
+                        : "SNIFF WITH R";
+                }
+            }
+
+            // 老鼠这一侧的危险永远是那只猫。
+            if (me.IsRat && !me.Caught)
+            {
+                if (SRSewerAtmosphere.LocalInside)
+                {
+                    threat = "THE CAT CANNOT FOLLOW YOU";
+                    threatColor = new Color(0.62f, 0.80f, 0.72f);
+                }
+                else
+                {
+                    SRRole cat = NearestRole(me.transform.position, true);
+                    if (cat != null)
+                    {
+                        float d = Vector3.Distance(cat.transform.position, me.transform.position);
+                        threat = "CAT  " + DistanceLine(me.transform.position, cat.transform.position);
+                        threatColor = d < 7f ? Danger : InkDim;
+                    }
+                }
+            }
+
+            float cw = Mathf.Min(w * 0.62f, 980f * k);
+            float ch = 92f * k;
+            var rect = new Rect((w - cw) * 0.5f, h * 0.700f, cw, ch);
+            float pad = 20f * k;
+
+            GUI.color = new Color(0.04f, 0.04f, 0.035f, 0.58f);
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = new Color(Accent.r, Accent.g, Accent.b, 0.80f);
+            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, Mathf.Max(2f, 2f * k)), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            Text(rect.x + pad, rect.y + 9f * k, "N E X T", Mathf.RoundToInt(14f * k),
+                new Color(Accent.r, Accent.g, Accent.b, 0.85f), TextAnchor.UpperLeft);
+            Text(rect.x + pad, rect.y + 27f * k, step, Mathf.RoundToInt(25f * k), Ink, TextAnchor.UpperLeft);
+            Text(rect.x + pad, rect.y + 60f * k, sub, Mathf.RoundToInt(15f * k), InkDim, TextAnchor.UpperLeft);
+
+            if (!string.IsNullOrEmpty(threat))
+            {
+                Text(rect.x + rect.width - pad, rect.y + 48f * k, threat,
+                    Mathf.RoundToInt(17f * k), threatColor, TextAnchor.UpperRight);
+            }
+        }
+
+        /// <summary>"12 M  ·  NORTH EAST"：只给距离和方位，别给坐标。</summary>
+        private static string DistanceLine(Vector3 from, Vector3 to)
+        {
+            Vector3 delta = to - from;
+            float degrees = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
+            return Mathf.RoundToInt(delta.magnitude) + " M  ·  " + Compass(degrees);
+        }
+
+        private SRRole NearestRole(Vector3 from, bool cat)
+        {
+            SRRole best = null;
+            float bestDistance = float.MaxValue;
+
+            foreach (SRRole role in _roles)
+            {
+                if (role == null || !role.HasRole) continue;
+                if (role.IsCat != cat) continue;
+                if (role.Caught) continue;
+
+                float d = Vector3.Distance(role.transform.position, from);
+                if (d >= bestDistance) continue;
+
+                bestDistance = d;
+                best = role;
+            }
+
+            return best;
+        }
+
+        private SRRole CarryingRat()
+        {
+            foreach (SRRole role in _roles)
+            {
+                if (role == null || !role.IsRat || role.Caught) continue;
+                if (role.Carrying) return role;
+            }
+
+            return null;
+        }
+
+        private SRRole UndergroundRat()
+        {
+            foreach (SRRole role in _roles)
+            {
+                if (role == null || !role.IsRat || role.Caught) continue;
+                if (role.transform.position.y < -1.2f) return role;
+            }
+
+            return null;
+        }
+
+        private SRCheese NearestCheese(Vector3 from)
+        {
+            SRCheese best = null;
+            float bestDistance = float.MaxValue;
+
+            foreach (SRCheese cheese in _cheeses)
+            {
+                if (cheese == null || cheese.Collected) continue;
+
+                float d = Vector3.Distance(cheese.transform.position, from);
+                if (d >= bestDistance) continue;
+
+                bestDistance = d;
+                best = cheese;
+            }
+
+            return best;
+        }
+
         private void DrawKeyHints(SRRole me, float w, float h, float k)
         {
             string keys;
@@ -767,7 +1106,7 @@ namespace StrayRat
             }
             else
             {
-                keys = "WASD move  ·  hold right mouse to look  ·  E collect or pull  ·  R sniff  ·  shift to sprint";
+                keys = "WASD move  ·  hold right mouse to look  ·  E collect / store / manhole  ·  R sniff  ·  shift to sprint";
             }
 
             Text(w * 0.5f, h - 48f * k, keys, Mathf.RoundToInt(20f * k), new Color(0.88f, 0.86f, 0.80f, 0.72f));
@@ -777,10 +1116,28 @@ namespace StrayRat
         {
             if (Time.time > _toastUntil || Toasts.Count == 0) return;
 
+            int size = Mathf.RoundToInt(24f * k);
             float y = Screen.height * 0.46f;
             for (int i = 0; i < Toasts.Count; i++)
             {
-                Text(Screen.width * 0.5f, y + i * 28f * k, Toasts[i], Mathf.RoundToInt(24f * k), Ink);
+                string msg = Toasts[i];
+
+                // 播报经常压在亮色店面/货架上，纯文字根本读不出来。
+                // 每一条自己带一块暗底，位置跟着文字宽度走。
+                GUIStyle st = Style(size, Ink, TextAnchor.MiddleCenter);
+                Vector2 sz = st.CalcSize(new GUIContent(msg));
+                float px = 14f * k, py = 5f * k;
+                var plate = new Rect(Screen.width * 0.5f - sz.x * 0.5f - px,
+                                     y + i * 32f * k - py, sz.x + px * 2f, sz.y + py * 2f);
+
+                GUI.color = new Color(0.03f, 0.03f, 0.025f, 0.70f);
+                GUI.DrawTexture(plate, Texture2D.whiteTexture);
+                GUI.color = new Color(Accent.r, Accent.g, Accent.b, 0.75f);
+                GUI.DrawTexture(new Rect(plate.x, plate.y, Mathf.Max(2f, 2f * k), plate.height),
+                                Texture2D.whiteTexture);
+                GUI.color = Color.white;
+
+                Text(Screen.width * 0.5f, y + i * 32f * k, msg, size, Ink);
             }
         }
 

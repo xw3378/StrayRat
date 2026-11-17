@@ -46,5 +46,48 @@ namespace StrayRat.EditorTools
                 if (Application.isBatchMode) EditorApplication.Exit(1);
             }
         }
+
+        /// <summary>
+        /// 打包网页版（WebGL），输出到 Build/Web。
+        ///
+        /// 命令行：
+        ///   Tuanjie -batchmode -quit -projectPath . -executeMethod StrayRat.EditorTools.SRBuildApp.BuildWebGL
+        ///
+        /// 压缩关掉：本地用 python -m http.server 直接就能跑，部署时再交给平台做 gzip/brotli。
+        /// </summary>
+        [MenuItem("Stray Rat/Build Web (WebGL)")]
+        public static void BuildWebGL()
+        {
+            PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
+            PlayerSettings.WebGL.decompressionFallback = true;
+            PlayerSettings.WebGL.linkerTarget = WebGLLinkerTarget.Wasm;
+            PlayerSettings.runInBackground = true;
+
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = "Build/Web",
+                target = BuildTarget.WebGL,
+                options = BuildOptions.None,
+            };
+
+            BuildReport report = BuildPipeline.BuildPlayer(options);
+            BuildSummary s = report.summary;
+
+            Debug.Log("[SRBUILD] WebGL result=" + s.result
+                      + " size=" + (s.totalSize / (1024 * 1024)) + "MB"
+                      + " errors=" + s.totalErrors
+                      + " warnings=" + s.totalWarnings
+                      + " time=" + s.totalTime.TotalSeconds.ToString("F0") + "s");
+
+            if (s.result != BuildResult.Succeeded)
+            {
+                if (Application.isBatchMode) EditorApplication.Exit(1);
+            }
+            else if (Application.isBatchMode)
+            {
+                EditorApplication.Exit(0);
+            }
+        }
     }
 }

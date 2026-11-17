@@ -186,6 +186,40 @@ namespace StrayRat.EditorTools
             }
         }
 
+        /// <summary>
+        /// 椭球（果子、肉块、火腿）。
+        ///
+        /// 之前所有「圆的东西」都被做成方块，一排苹果在 24 厘米眼高下就是一块彩纸屑拼贴。
+        /// 这里用经纬网格拼，绕序交给 Quad 的 outward 自动纠正；
+        /// 两极那一圈的四边形有两条边重合，Quad 会自己退化成三角形，不用单独写。
+        /// **triangle 数 ≈ segs × rings × 2**，果子用 8×5（80 面），别拿它做几百个。
+        /// </summary>
+        public void Ellipsoid(Vector3 center, Vector3 radii, int segs, int rings, float tile)
+        {
+            if (segs < 3 || rings < 2) return;
+            for (int i = 0; i < rings; i++)
+            {
+                float v0 = Mathf.PI * i / rings, v1 = Mathf.PI * (i + 1) / rings;
+                for (int j = 0; j < segs; j++)
+                {
+                    float u0 = Mathf.PI * 2f * j / segs, u1 = Mathf.PI * 2f * (j + 1) / segs;
+                    Vector3 p00 = OnSphere(center, radii, u0, v0);
+                    Vector3 p10 = OnSphere(center, radii, u1, v0);
+                    Vector3 p11 = OnSphere(center, radii, u1, v1);
+                    Vector3 p01 = OnSphere(center, radii, u0, v1);
+                    Vector3 n = (p00 + p11) * 0.5f - center;
+                    if (n.sqrMagnitude < 1e-10f) n = (p00 - center).sqrMagnitude > 1e-10f ? p00 - center : Vector3.up;
+                    Quad(p00, p10, p11, p01, tile, n.normalized);
+                }
+            }
+        }
+
+        private static Vector3 OnSphere(Vector3 c, Vector3 r, float u, float v)
+        {
+            float sv = Mathf.Sin(v), cv = Mathf.Cos(v);
+            return c + new Vector3(r.x * sv * Mathf.Cos(u), r.y * cv, r.z * sv * Mathf.Sin(u));
+        }
+
         /// <summary>横放圆柱（车轮、管道）。</summary>
         public void CylinderX(Vector3 center, float radius, float length, int segs, float tile)
         {

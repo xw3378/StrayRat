@@ -13,6 +13,7 @@ using Unity.Netcode;
 using Unity.Netcode.Components;
 using Unity.Netcode.Transports.UTP;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
@@ -38,6 +39,9 @@ namespace StrayRat.EditorTools
 
         // 带骨骼、带一段跑动循环的老鼠（从 rat-animated/source/RAT.zip 里解出来的）。
         private const string RatModelPath = "Assets/Art/rat-animated/source/RAT.fbx";
+        // 只有一个 "Run" 状态的 Animator 控制器：RAT.fbx 的 clip 是 Generic（不是 legacy），
+        // 塞不进 Animation 组件，只能走 Animator。
+        private const string RatControllerPath = "Assets/Art/rat-animated/RatRun.controller";
         private const string RatColPath = "Assets/Art/rat-animated/textures/Rat_COL.png";
         private const string RatNrmPath = "Assets/Art/rat-animated/textures/Rat_NRM.png";
         /// <summary>模型导进来鼻子朝 +X；转这么多度让它朝 +Z（角色的前方）。如果在游戏里看到老鼠倒着跑，改成 90。</summary>
@@ -91,6 +95,24 @@ namespace StrayRat.EditorTools
         /// <summary>后巷东头的老鼠洞：洞口贴在南排 B 的背墙（z = -27）上。</summary>
         private static readonly Vector3 MouseHolePos = new Vector3(108f, 0f, -27f);
 
+        // ── 下水道 ──
+        // 主街路面下面 3 米，一条东西向的排水管廊。两个井盖分别在东西两头，
+        // 奶酪窝在中间偏北的凹室里 —— 于是「捡到奶酪 → 下井 → 走一段 → 存好 → 再上来」是一整条路线。
+        private const float SewerFloorY = -3.0f;
+        private const float SewerCeilY = -1.05f;
+        private const float SewerInnerHalf = 2.6f;
+        private const float SewerXMin = 5f;
+        private const float SewerXMax = 77f;
+        private const float SewerStashX = 41f;
+        private const string SewerWaterPath = "Assets/Art/Water/SewerWater.png";
+        private const string SewerLoopPath = "Assets/Audio/Sewer_WaterLoop.wav";
+        private const string SewerDripPath = "Assets/Audio/Sewer_Drip.wav";
+        private const string SteamTexPath = "Assets/Art/Block/Tex/steam2.png";
+
+        /// <summary>两个井盖的 XZ：一个在西段（靠近奶酪 1），一个在东段（靠近后巷）。</summary>
+        private static readonly Vector2 SewerHoleA = new Vector2(16f, 1.8f);
+        private static readonly Vector2 SewerHoleB = new Vector2(66f, -1.8f);
+
         // 拉杆的两套摆法（BuildVault 算出来，WireGame 写进 SRGame）。
         private static Vector3 _leverSoloA, _leverSoloB, _leverCoopA, _leverCoopB;
 
@@ -117,8 +139,14 @@ namespace StrayRat.EditorTools
             Material blockMat = MakeMat("Block", new Color(0.7f, 0.7f, 0.7f), ConcreteTexPath);
             Material cheeseSpillMat = cheeseMat;
 
+            // 下水道：湿混凝土、更暗的地面、锈铁，以及一层半透明的水。
+            Material sewerWallMat = MakeMat("SewerWall", new Color(0.19f, 0.21f, 0.20f), ConcreteTexPath);
+            Material sewerFloorMat = MakeMat("SewerFloor", new Color(0.10f, 0.11f, 0.10f), ConcreteTexPath);
+            Material sewerMetalMat = MakeMat("SewerMetal", new Color(0.17f, 0.18f, 0.19f), null);
+            Material sewerWaterMat = MakeWaterMat("SewerWater", SewerWaterPath);
+
             EnsureRatModelImport();
-            GameObject playerPrefab = BuildPlayerPrefab(bodyMat, catMat, catEyeMat);
+            GameObject playerPrefab = BuildPlayerPrefab(bodyMat, catMat, catEyeMat, cheeseMat);
             RegisterPrefab(playerPrefab);
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -128,7 +156,10 @@ namespace StrayRat.EditorTools
             // 整条街区（路面、人行道、连排楼房、路灯、行道树、街具）由 SRBlock 程序化生成。
             // 不再实例化 GameTwo 烘焙的那份街景：它是只有一层的薄壳，俯视就是个空盒子。
             SRBlock.Build(null);
+            BuildAutoDoors();
+            BuildShopFood();
             BuildBounds();
+            BuildSewer(sewerWallMat, sewerFloorMat, sewerMetalMat, sewerWaterMat, cheeseMat);
             GameObject doorObj = BuildVault(wallMat, panelMat, leverMat, out Interactable leverA, out Interactable leverB);
             GameObject gateObj = BuildMouseHole(wallMat, panelMat, leverMat, out Interactable leverC, out Interactable leverD);
             BuildFridge();
@@ -161,7 +192,8 @@ namespace StrayRat.EditorTools
         }
 
         // ── 预制体 ─────────────────────────────────────────────────────
-        private static GameObject BuildPlayerPrefab(Material bodyMat, Material catMat, Material catEyeMat)
+        private static GameObject BuildPlayerPrefab(Material bodyMat, Material catMat, Material catEyeMat,
+            Material cheeseMat)
         {
             var root = new GameObject("CMPlayer");
 
@@ -193,20 +225,22 @@ namespace StrayRat.EditorTools
             // 老鼠身体：rat-animated 的骨骼模型 + 跑动循环；找不到模型时退回原来的胶囊。
             GameObject body = BuildRatBody(root.transform, bodyMat);
 
-            // 猫身体：GameTwo 的模型，默认隐藏
-            GameObject catVisual = new GameObject("CatBody");
-            catVisual.transform.SetParent(root.transform, false);
-            GameObject catModel = SpawnModelChild(CatModelPath, catVisual.transform);
-            if (catModel != null)
-            {
-                AssignCatMaterials(catModel, catMat, catEyeMat);
-                // 猫只比老鼠高一点（42 公分 vs 30 公分）—— 两者都还是「脚边的小动物」。
-                // 用包围盒定高，别写死缩放：模型换了、单位变了都不会崩。
-                FitToHeight(catModel, 0.42f);
-                Bounds catB = WorldBounds(catModel);
-                catModel.transform.position += Vector3.up * (-catB.min.y);
-            }
+            // 猫身体：GameTwo 的静态模型 + 程序化生成的 4 根腿骨（Cat.obj 本身没有骨骼），默认隐藏
+            GameObject catVisual = BuildCatBody(root.transform, catMat, catEyeMat);
             catVisual.SetActive(false);
+
+            // 叼在嘴边的奶酪：只在别人的屏幕上出现 —— 自己的第一人称看不到自己，
+            // 所以「我手上有货」这件事交给 HUD 的文字提示。
+            GameObject carryVisual = SpawnModelChild(CheeseModelPath, root.transform);
+            if (carryVisual != null)
+            {
+                carryVisual.name = "CarryCheese";
+                carryVisual.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                FitToHeight(carryVisual, 0.10f);
+                ApplyMaterial(carryVisual, cheeseMat);
+                carryVisual.transform.localPosition = new Vector3(0f, 0.17f, 0.19f);
+                carryVisual.SetActive(false);
+            }
 
             // 眼睛 / 相机。眼高不是常数：猫和老鼠不一样，由 SRRole 在分角色时改（见 SRMover.SetRoleEyeHeight）。
             var eye = new GameObject("Eye");
@@ -223,6 +257,7 @@ namespace StrayRat.EditorTools
 
             SetRef(role, "ratBody", body);
             SetRef(role, "catBody", catVisual);
+            SetRef(role, "carryVisual", carryVisual);
             SetRef(mover, "playerCamera", cam);
             SetRef(mover, "eye", eye.transform);
             SetFloat(mover, "ratEyeHeight", RatEyeHeight);
@@ -261,7 +296,7 @@ namespace StrayRat.EditorTools
         }
 
         /// <summary>
-        /// RAT.fbx 的导入设置：Legacy 动画（不用建 Animator Controller，SRRatAnim 直接调速度）、
+        /// RAT.fbx 的导入设置：保持 Generic rig（它的 clip 不是 legacy，改 Legacy 也不会变）、
         /// 唯一那段动画设成循环；法线贴图标成 Normal map。设置没变就不重新导入。
         /// </summary>
         private static void EnsureRatModelImport()
@@ -281,9 +316,12 @@ namespace StrayRat.EditorTools
             }
 
             bool dirty = false;
-            if (model.animationType != ModelImporterAnimationType.Legacy)
+
+            // 不要改成 Legacy：这个 FBX 的 skinning 只能按 Generic 导入，
+            // 强制 Legacy 后 clip.legacy 仍然是 false，模型根也不会长出 Animation 组件。
+            if (model.animationType != ModelImporterAnimationType.Generic)
             {
-                model.animationType = ModelImporterAnimationType.Legacy;
+                model.animationType = ModelImporterAnimationType.Generic;
                 dirty = true;
             }
             if (model.materialImportMode != ModelImporterMaterialImportMode.None)
@@ -291,23 +329,100 @@ namespace StrayRat.EditorTools
                 model.materialImportMode = ModelImporterMaterialImportMode.None;   // 材质由下面 BuildRatBody 给
                 dirty = true;
             }
-            if (dirty) model.SaveAndReimport();
 
-            ModelImporterClipAnimation[] clips = model.clipAnimations;
-            if (clips == null || clips.Length == 0) clips = model.defaultClipAnimations;
-            bool loopDirty = false;
-            foreach (ModelImporterClipAnimation clip in clips)
+            // avatarSetup 默认是 NoAvatar：没有 Avatar，Generic 的 clip 一根骨头都驱动不了，
+            // 表现就是「模型在、腿不动」。必须让导入器按这份骨骼建一个。
+            if (model.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel)
             {
-                if (clip.loopTime && clip.wrapMode == WrapMode.Loop) continue;
-                clip.loopTime = true;
-                clip.wrapMode = WrapMode.Loop;
-                loopDirty = true;
+                model.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                dirty = true;
             }
-            if (loopDirty)
+
+            // 循环只能写在 clipAnimations 上：只在内存里改 AnimationClip.wrapMode 保存不下来，
+            // 下次导入又变成「播一次就定在最后一帧」。
+            bool looped = model.clipAnimations != null && model.clipAnimations.Length > 0;
+            if (looped)
             {
-                model.clipAnimations = clips;
-                model.SaveAndReimport();
+                foreach (ModelImporterClipAnimation c in model.clipAnimations)
+                {
+                    if (!c.loopTime || c.wrapMode != WrapMode.Loop) { looped = false; break; }
+                }
             }
+            if (!looped)
+            {
+                ModelImporterClipAnimation[] clips = model.defaultClipAnimations;
+                if (clips != null && clips.Length > 0)
+                {
+                    foreach (ModelImporterClipAnimation clip in clips)
+                    {
+                        clip.loopTime = true;
+                        clip.wrapMode = WrapMode.Loop;
+                    }
+                    model.clipAnimations = clips;
+                    dirty = true;
+                }
+            }
+
+            if (dirty) model.SaveAndReimport();
+        }
+
+        /// <summary>从模型文件里按名字取一段动画。</summary>
+        private static AnimationClip FindClip(string modelPath, string clipName)
+        {
+            foreach (UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(modelPath))
+            {
+                if (o is AnimationClip clip && clip.name == clipName) return clip;
+            }
+            // 叫别的名字也行，只要不是 Unity 自动生成的 __preview__ 预览剪辑。
+            foreach (UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(modelPath))
+            {
+                if (o is AnimationClip clip && !clip.name.StartsWith("__preview__")) return clip;
+            }
+            return null;
+        }
+
+        /// <summary>从模型文件里取导入器生成的 Avatar（Generic rig 的动画靠它驱动骨骼）。</summary>
+        private static Avatar FindAvatar(string modelPath)
+        {
+            foreach (UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(modelPath))
+            {
+                if (o is Avatar avatar) return avatar;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 生成/刷新那个只有一个 "Run" 状态的控制器。重复执行时先清空旧状态，
+        /// 免得每跑一次 SRBuild 就多叠一份。
+        /// </summary>
+        private static RuntimeAnimatorController EnsureRatController(AnimationClip clip)
+        {
+            AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(RatControllerPath);
+            if (controller == null)
+            {
+                controller = AnimatorController.CreateAnimatorControllerAtPath(RatControllerPath);
+            }
+            if (controller == null)
+            {
+                Debug.LogWarning("[SR] 建不出 AnimatorController：" + RatControllerPath);
+                return null;
+            }
+
+            AnimatorStateMachine sm = controller.layers[0].stateMachine;
+            ChildAnimatorState[] old = sm.states;
+            for (int i = old.Length - 1; i >= 0; i--)
+            {
+                sm.RemoveState(old[i].state);
+            }
+
+            AnimatorState state = sm.AddState("Run");
+            state.motion = clip;
+            state.speed = 1f;
+            sm.defaultState = state;
+
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            return controller;
         }
 
         private static GameObject BuildRatBody(Transform parent, Material fallbackMat)
@@ -353,6 +468,28 @@ namespace StrayRat.EditorTools
                 smr.updateWhenOffscreen = true;
             }
 
+            // 接上 RAT.fbx 自带的跑动循环（13 根骨骼）。clip 是 Generic，只能走 Animator；
+            // SRRatAnim 拿到 Animator 后会按实际移动速度调 speed，站住就停回第一帧。
+            AnimationClip runClip = FindClip(RatModelPath, "Scene");
+            if (runClip != null)
+            {
+                RuntimeAnimatorController controller = EnsureRatController(runClip);
+                if (controller != null)
+                {
+                    Animator animator = model.GetComponent<Animator>();
+                    if (animator == null) animator = model.AddComponent<Animator>();
+                    animator.avatar = FindAvatar(RatModelPath);
+                    animator.runtimeAnimatorController = controller;
+                    animator.applyRootMotion = false;
+                    // 老鼠很小，相机一转就可能落在视锥外被剔除 —— 常驻动画更稳。
+                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                }
+            }
+            else
+            {
+                Debug.LogWarning("[SR] RAT.fbx 里没找到名为 Scene 的动画，老鼠会是个不会动的小雕像。");
+            }
+
             // 朝向 → 按长度定大小 → 水平居中 → 脚底贴地。
             model.transform.localRotation = Quaternion.Euler(0f, RatModelYaw, 0f);
             Bounds b = WorldBounds(model);
@@ -364,6 +501,162 @@ namespace StrayRat.EditorTools
 
             body.AddComponent<SRRatAnim>();
             return body;
+        }
+
+        /// <summary>猫：实例化静态模型 → 定高贴地 → 加一套程序化腿骨。</summary>
+        private static GameObject BuildCatBody(Transform parent, Material bodyMat, Material eyeMat)
+        {
+            var holder = new GameObject("CatBody");
+            holder.transform.SetParent(parent, false);
+
+            GameObject model = SpawnModelChild(CatModelPath, holder.transform);
+            if (model == null)
+            {
+                Debug.LogWarning("[SR] 找不到猫模型：" + CatModelPath + " —— 猫会是个空壳。");
+                return holder;
+            }
+
+            AssignCatMaterials(model, bodyMat, eyeMat);
+
+            // 猫只比老鼠高一点（42 公分 vs 30 公分）—— 两者都还是「脚边的小动物」。
+            // 用包围盒定高，别写死缩放：模型换了、单位变了都不会崩。
+            FitToHeight(model, 0.42f);
+            Bounds catB = WorldBounds(model);
+            model.transform.position += Vector3.up * (-catB.min.y);
+
+            RigCat(model, holder);
+            return holder;
+        }
+
+        /// <summary>
+        /// Cat.obj 是 203 个碎片、身体和腿连在一个连通块里的静态网格，切不出四条腿，
+        /// 也没有骨骼可继承。这里按「越往下越像腿」做一次平滑蒙皮：
+        /// 下方顶点按离哪个腿根最近分到 4 根骨，往上逐渐还给根骨 —— 连续的权重不会把网格撕开。
+        /// </summary>
+        private static void RigCat(GameObject model, GameObject holder)
+        {
+            MeshFilter mf = model.GetComponentInChildren<MeshFilter>(true);
+            if (mf == null)
+            {
+                Debug.LogWarning("[SR] 猫模型上没有 MeshFilter，跳过蒙皮。");
+                return;
+            }
+
+            MeshRenderer mr = mf.GetComponent<MeshRenderer>();
+            Material[] mats = mr != null ? mr.sharedMaterials : null;
+            Mesh source = mf.sharedMesh;
+            if (source == null) return;
+
+            // Cat.obj 的脸朝 +Z，而角色前进方向是 -Z（老鼠模型正好相反，所以它不用转）。
+            // 不转的话猫会倒着跑 —— 相机在正后方看到的是它的脸。
+            FaceForward180(model);
+
+            // 顶点要读出来算权重，而且 bindposes 必须写到网格上 —— 复制一份，别污染资产。
+            Mesh skinned = UnityEngine.Object.Instantiate(source);
+            skinned.name = source.name + "_rigged";
+
+            // 必须落成资产文件：预制体不能引用运行时临时对象，
+            // 否则保存后 sharedMesh 会被清成 null —— 猫会站着不动，腿骨也全是空的。
+            string rigPath = Path.GetDirectoryName(CatModelPath).Replace('\\', '/') + "/CatRigged.asset";
+            AssetDatabase.DeleteAsset(rigPath);
+            AssetDatabase.CreateAsset(skinned, rigPath);
+
+            Vector3[] verts = skinned.vertices;
+            Bounds b = skinned.bounds;
+
+            // 腿大约占最下面 37% 的高度（量过 Cat.obj：腿到 0.15，全身 0.49）。
+            float legTop = Mathf.Lerp(b.min.y, b.max.y, 0.37f);
+            float span = Mathf.Max(0.001f, legTop - b.min.y);
+
+            float side = Mathf.Max(0.02f, b.extents.x * 0.65f);
+            float frontZ = Mathf.Lerp(b.center.z, b.max.z, 0.55f);
+            float backZ = Mathf.Lerp(b.min.z, b.center.z, 0.62f);
+
+            Transform meshTf = mf.transform;
+
+            var boneRoot = new GameObject("CatRig").transform;
+            boneRoot.SetParent(meshTf, false);
+            boneRoot.localPosition = Vector3.zero;
+            boneRoot.localRotation = Quaternion.identity;
+
+            var legs = new Transform[4];
+            string[] names = { "LegFL", "LegFR", "LegBL", "LegBR" };
+            Vector3[] pivots =
+            {
+                new Vector3(-side, legTop, frontZ),
+                new Vector3(side, legTop, frontZ),
+                new Vector3(-side, legTop, backZ),
+                new Vector3(side, legTop, backZ),
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                var go = new GameObject(names[i]);
+                go.transform.SetParent(boneRoot, false);
+                go.transform.localPosition = pivots[i];
+                legs[i] = go.transform;
+            }
+
+            var bones = new Transform[5];
+            bones[0] = boneRoot;                       // 0 = 躯干
+            for (int i = 0; i < 4; i++) bones[i + 1] = legs[i];
+
+            var weights = new BoneWeight[verts.Length];
+            for (int v = 0; v < verts.Length; v++)
+            {
+                Vector3 p = verts[v];
+                float h = Mathf.Clamp01((legTop - p.y) / span);
+
+                if (h <= 0.001f)
+                {
+                    weights[v].boneIndex0 = 0;
+                    weights[v].weight0 = 1f;
+                    continue;
+                }
+
+                int best = 0;
+                float bestD = float.MaxValue;
+                for (int i = 0; i < 4; i++)
+                {
+                    float dx = p.x - pivots[i].x;
+                    float dz = p.z - pivots[i].z;
+                    float d = dx * dx + dz * dz;
+                    if (d < bestD) { bestD = d; best = i; }
+                }
+
+                // 到脚底最多交 90% 给腿骨，剩下的留在躯干上 —— 全给会让接缝处出现折痕。
+                float w = Mathf.SmoothStep(0f, 0.9f, h);
+                weights[v].boneIndex0 = best + 1;
+                weights[v].weight0 = w;
+                weights[v].boneIndex1 = 0;
+                weights[v].weight1 = 1f - w;
+            }
+
+            skinned.boneWeights = weights;
+
+            var smr = mf.gameObject.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = skinned;
+            smr.bones = bones;
+            smr.rootBone = boneRoot;
+            if (mats != null) smr.sharedMaterials = mats;
+            smr.updateWhenOffscreen = true;
+            // WebGL 的 skin 权重上限按项目设置走，2 根骨足够而且最稳。
+            smr.quality = SkinQuality.Bone2;
+
+            var bindposes = new Matrix4x4[bones.Length];
+            for (int i = 0; i < bones.Length; i++)
+            {
+                bindposes[i] = bones[i].worldToLocalMatrix * meshTf.localToWorldMatrix;
+            }
+            skinned.bindposes = bindposes;
+            EditorUtility.SetDirty(skinned);
+
+            // 原来的静态渲染组件留着会和蒙皮重叠出双份。
+            UnityEngine.Object.DestroyImmediate(mf);
+            if (mr != null) UnityEngine.Object.DestroyImmediate(mr);
+
+            var anim = holder.GetComponent<SRCatAnim>();
+            if (anim == null) anim = holder.AddComponent<SRCatAnim>();
+            anim.Bind(legs);
         }
 
         private static void AssignCatMaterials(GameObject cat, Material bodyMat, Material eyeMat)
@@ -436,6 +729,736 @@ namespace StrayRat.EditorTools
             go.transform.SetParent(parent, false);
             go.transform.position = pos;
             go.AddComponent<BoxCollider>().size = size;
+        }
+
+        // ── 下水道 ─────────────────────────────────────────────────────
+        /// <summary>
+        /// 路面下 3 米的排水管廊：两个井盖、两道梯子、中间凹室里的奶酪窝、一层流动的水、几盏快坏的灯。
+        ///
+        /// 为什么用「按 E 传送」而不是真的挖一个洞、放一架要爬的梯子：玩家只有 34 厘米高，
+        /// 一条 3 米深的梯子要爬十几秒；而且「猫进不来」会变成「梯子上堵人」的物理问题。
+        /// 落点固定在梯脚，规则最简单：井盖是老鼠的，猫没有 E。
+        /// </summary>
+        private static void BuildSewer(Material wallMat, Material floorMat, Material metalMat,
+            Material waterMat, Material cheeseMat)
+        {
+            var root = new GameObject("Sewer");
+            root.AddComponent<SRSewerAtmosphere>();
+
+            // 井盖要比管道里的铁件亮一档：黄昏的路面上，一块和沥青同色的圆盘等于不存在。
+            Material manholeMat = MakeMat("ManholeMetal", new Color(0.34f, 0.36f, 0.37f), null);
+            manholeMat.SetFloat("_Metallic", 0.55f);
+            manholeMat.SetFloat("_Glossiness", 0.62f);
+            EditorUtility.SetDirty(manholeMat);
+
+            float length = SewerXMax - SewerXMin;
+            float centerX = (SewerXMin + SewerXMax) * 0.5f;
+            float wallHeight = SewerCeilY - SewerFloorY;
+            float wallCenterY = (SewerFloorY + SewerCeilY) * 0.5f;
+            float halfWidth = SewerInnerHalf;
+            float ceilCenterY = SewerCeilY + 0.15f;
+
+            // ── 壳：地面 / 水面 / 两侧墙 / 端墙 ──
+            Box("Sewer_Floor", new Vector3(centerX, SewerFloorY - 0.15f, 0f),
+                new Vector3(length, 0.3f, halfWidth * 2f + 0.8f), floorMat);
+
+            GameObject water = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            water.name = "Sewer_Water";
+            UnityEngine.Object.DestroyImmediate(water.GetComponent<Collider>());
+            water.transform.position = new Vector3(centerX, SewerFloorY + 0.06f, 0f);
+            water.transform.localScale = new Vector3(length / 10f, 1f, halfWidth * 2f / 10f);
+            water.GetComponent<Renderer>().sharedMaterial = waterMat;
+            water.AddComponent<SRSewerWater>();
+
+            // 北墙在奶酪窝那里断开 3.6 米，其余照常 —— 凹室是这条墙上的一个缺口。
+            const float stashHalf = 1.8f;
+            float stashLeft = SewerStashX - stashHalf;
+            float stashRight = SewerStashX + stashHalf;
+            float wallZ = halfWidth + 0.2f;
+
+            Box("Sewer_WallN_W", new Vector3((SewerXMin + stashLeft) * 0.5f, wallCenterY, wallZ),
+                new Vector3(stashLeft - SewerXMin, wallHeight, 0.4f), wallMat);
+            Box("Sewer_WallN_E", new Vector3((stashRight + SewerXMax) * 0.5f, wallCenterY, wallZ),
+                new Vector3(SewerXMax - stashRight, wallHeight, 0.4f), wallMat);
+            Box("Sewer_WallS", new Vector3(centerX, wallCenterY, -wallZ),
+                new Vector3(length, wallHeight, 0.4f), wallMat);
+            Box("Sewer_EndW", new Vector3(SewerXMin - 0.2f, wallCenterY, 0f),
+                new Vector3(0.4f, wallHeight, halfWidth * 2f + 0.8f), wallMat);
+            Box("Sewer_EndE", new Vector3(SewerXMax + 0.2f, wallCenterY, 0f),
+                new Vector3(0.4f, wallHeight, halfWidth * 2f + 0.8f), wallMat);
+
+            // ── 顶板：两个井口处各留一个 1.24 x 1.10 的方孔 ──
+            float holeHalfX = 0.62f;
+            float holeHalfZ = 0.55f;
+            CeilingSlab(SewerXMin, SewerHoleA.x - holeHalfX, ceilCenterY, halfWidth, wallMat);
+            CeilingSlab(SewerHoleA.x + holeHalfX, SewerHoleB.x - holeHalfX, ceilCenterY, halfWidth, wallMat);
+            CeilingSlab(SewerHoleB.x + holeHalfX, SewerXMax, ceilCenterY, halfWidth, wallMat);
+            CeilingAroundHole(SewerHoleA, holeHalfX, holeHalfZ, ceilCenterY, halfWidth, wallMat);
+            CeilingAroundHole(SewerHoleB, holeHalfX, holeHalfZ, ceilCenterY, halfWidth, wallMat);
+
+            // ── 加固肋：每 6 米一道横梁 + 两侧壁柱，避免一条 72 米的长方体读成走廊 ──
+            for (float x = SewerXMin + 6f; x < SewerXMax - 2f; x += 6f)
+            {
+                // 凹室开口这一段不能有肋：x = 41 那根正好会立在窝的正中间，把窝堵死。
+                if (x > stashLeft - 0.7f && x < stashRight + 0.7f) continue;
+
+                Box("Sewer_Rib", new Vector3(x, SewerCeilY - 0.10f, 0f),
+                    new Vector3(0.34f, 0.28f, halfWidth * 2f), wallMat);
+                Box("Sewer_PilasterN", new Vector3(x, wallCenterY, halfWidth - 0.16f),
+                    new Vector3(0.34f, wallHeight, 0.3f), wallMat);
+                Box("Sewer_PilasterS", new Vector3(x, wallCenterY, -halfWidth + 0.16f),
+                    new Vector3(0.34f, wallHeight, 0.3f), wallMat);
+            }
+
+            // ── 沿墙的旧管道（没有碰撞，纯粹是剪影）──
+            AddPipe("Sewer_PipeN", new Vector3(centerX, SewerCeilY + 0.12f, halfWidth - 0.22f),
+                length - 2f, 0.11f, metalMat);
+            AddPipe("Sewer_PipeS", new Vector3(centerX, SewerCeilY + 0.30f, -halfWidth + 0.22f),
+                length - 6f, 0.07f, metalMat);
+
+            // ── 凹室（奶酪窝）：3.6 米宽、2.6 米深，地面比水面高一点，是干的 ──
+            float alcoveFront = halfWidth;
+            float alcoveBack = halfWidth + 2.6f;
+            Box("Sewer_Alcove_W", new Vector3(stashLeft, wallCenterY, alcoveFront + 1.3f),
+                new Vector3(0.4f, wallHeight, 2.6f), wallMat);
+            Box("Sewer_Alcove_E", new Vector3(stashRight, wallCenterY, alcoveFront + 1.3f),
+                new Vector3(0.4f, wallHeight, 2.6f), wallMat);
+            Box("Sewer_Alcove_Back", new Vector3(SewerStashX, wallCenterY, alcoveBack + 0.2f),
+                new Vector3(stashHalf * 2f + 0.8f, wallHeight, 0.4f), wallMat);
+            Box("Sewer_Alcove_Ceil", new Vector3(SewerStashX, ceilCenterY, alcoveFront + 1.4f),
+                new Vector3(stashHalf * 2f + 0.8f, 0.3f, 2.8f), wallMat);
+            Box("Sewer_Alcove_Floor", new Vector3(SewerStashX, SewerFloorY - 0.15f, alcoveFront + 1.4f),
+                new Vector3(stashHalf * 2f, 0.3f, 2.8f), floorMat);
+
+            // 托盘只有 6 公分：老鼠眼高 0.24，只比它高 0.18 —— 站在水道里正好「略微俯视」这个窝。
+            // 抬高到 30 公分那版是错的：台沿高过眼睛，整个窝被自己挡住。
+            float platformTop = SewerFloorY + 0.06f;
+            float platformZ = alcoveFront + 1.15f;
+
+            Box("Sewer_StashPlatform", new Vector3(SewerStashX, SewerFloorY + 0.03f, platformZ),
+                new Vector3(2.4f, 0.06f, 1.4f), metalMat);
+
+            // 窝底：一块脏毯子。空窝的时候也要一眼看出「这里是存东西的地方」。
+            // 用带红的脏棕：比墙暖，跟亮黄的奶酪分得开，又不像纯黑那样把窝吃掉。
+            Material nestMat = MakeMat("SewerNest", new Color(0.28f, 0.15f, 0.09f), null);
+            float nestZ = platformZ - 0.10f;
+            float matTop = platformTop + 0.03f;
+            float rimY = platformTop + 0.035f;
+
+            Box("Sewer_NestMat", new Vector3(SewerStashX, platformTop + 0.015f, nestZ),
+                new Vector3(1.8f, 0.03f, 1.05f), nestMat);
+
+            // 一圈 7 公分的矮边：远看就是个「窝」，又低到不会挡住窝里的东西。
+            Box("Sewer_NestRimN", new Vector3(SewerStashX, rimY, nestZ + 0.565f),
+                new Vector3(1.96f, 0.07f, 0.08f), nestMat);
+            Box("Sewer_NestRimS", new Vector3(SewerStashX, rimY, nestZ - 0.565f),
+                new Vector3(1.96f, 0.07f, 0.08f), nestMat);
+            Box("Sewer_NestRimW", new Vector3(SewerStashX - 0.94f, rimY, nestZ),
+                new Vector3(0.08f, 0.07f, 1.05f), nestMat);
+            Box("Sewer_NestRimE", new Vector3(SewerStashX + 0.94f, rimY, nestZ),
+                new Vector3(0.08f, 0.07f, 1.05f), nestMat);
+
+            // 窝里一盏很近的小点光：只负责把毯子照亮一点，别把背后的墙打成一块光斑。
+            var nestLightGo = new GameObject("Sewer_NestLight");
+            nestLightGo.transform.position = new Vector3(SewerStashX, matTop + 0.42f, nestZ + 0.30f);
+            var nestLight = nestLightGo.AddComponent<Light>();
+            nestLight.type = LightType.Point;
+            nestLight.color = new Color(1f, 0.84f, 0.56f);
+            nestLight.intensity = 0.5f;
+            nestLight.range = 1.9f;
+            nestLight.shadows = LightShadows.None;
+
+            // 从顶棚打下来的一小束聚光：在窝里画出一块干净的光斑，奶酪在里面才有轮廓。
+            // 点光源照在背后的墙上只会糊成一团亮，反而把奶酪吃掉 —— 聚光只照该照的地方。
+            var pileSpotGo = new GameObject("Sewer_StashSpot");
+            pileSpotGo.transform.position = new Vector3(SewerStashX, SewerCeilY - 0.12f, nestZ);
+            pileSpotGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            var pileSpot = pileSpotGo.AddComponent<Light>();
+            pileSpot.type = LightType.Spot;
+            pileSpot.color = new Color(1f, 0.87f, 0.64f);
+            pileSpot.intensity = 4.2f;
+            pileSpot.range = 6f;
+            pileSpot.spotAngle = 48f;
+            pileSpot.shadows = LightShadows.None;
+
+            // ── 井盖与梯子 ──
+            BuildManhole(SewerHoleA, 0, "A", wallMat, manholeMat);
+            BuildManhole(SewerHoleB, 1, "B", wallMat, manholeMat);
+
+            // ── 灯：一路暗绿，井口一束冷光，窝里一盏暖光 ──
+            Color lampColor = new Color(0.60f, 0.84f, 0.73f);
+            bool flicker = false;
+            for (float x = SewerXMin + 6f; x < SewerXMax; x += 10f)
+            {
+                var lampGo = new GameObject("Sewer_Lamp");
+                lampGo.transform.position = new Vector3(x, SewerCeilY - 0.22f, 0f);
+                var lamp = lampGo.AddComponent<Light>();
+                lamp.type = LightType.Point;
+                lamp.color = lampColor;
+                lamp.intensity = 1.45f;
+                lamp.range = 9.5f;
+                lamp.shadows = LightShadows.None;
+                if (flicker) lampGo.AddComponent<SRSewerLamp>();
+                flicker = !flicker;
+
+                // 灯罩：只有剪影，不参与碰撞。
+                GameObject shade = Box("Sewer_LampShade", new Vector3(x, SewerCeilY - 0.10f, 0f),
+                    new Vector3(0.46f, 0.10f, 0.46f), metalMat);
+                UnityEngine.Object.DestroyImmediate(shade.GetComponent<Collider>());
+            }
+
+            foreach (Vector2 hole in new[] { SewerHoleA, SewerHoleB })
+            {
+                var spotGo = new GameObject("Sewer_ShaftLight");
+                spotGo.transform.position = new Vector3(hole.x, SewerCeilY - 0.05f, hole.y);
+                spotGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+                var spot = spotGo.AddComponent<Light>();
+                spot.type = LightType.Spot;
+                spot.color = new Color(0.72f, 0.86f, 1f);
+                spot.intensity = 2.4f;
+                spot.range = 7f;
+                spot.spotAngle = 70f;
+                spot.shadows = LightShadows.None;
+            }
+
+            var stashLightGo = new GameObject("Sewer_StashLight");
+            stashLightGo.transform.position = new Vector3(SewerStashX, SewerCeilY - 0.25f, alcoveFront + 0.45f);
+            var stashLight = stashLightGo.AddComponent<Light>();
+            stashLight.type = LightType.Point;
+            stashLight.color = new Color(1f, 0.74f, 0.42f);
+            stashLight.intensity = 0.65f;
+            stashLight.range = 4.5f;
+            stashLight.shadows = LightShadows.None;
+
+            // ── 奶酪窝 ──
+            var stashGo = new GameObject("Sewer_CheeseStash");
+            // 原点就落在毯子表面（matTop），奶酪堆在局部坐标里 y=0 就是「贴着窝底」。
+            stashGo.transform.position = new Vector3(SewerStashX, matTop, nestZ);
+            stashGo.AddComponent<NetworkObject>();
+            var stash = stashGo.AddComponent<SRCheeseStash>();
+
+            var pileRoot = new GameObject("Pile");
+            pileRoot.transform.SetParent(stashGo.transform, false);
+
+            // 6 块站着的三角奶酪：底下四块、上面两块，攒得越多这一堆越高。
+            // 为什么不让它们平躺堆叠 —— 老鼠的眼高只有 0.24，平躺的奶酪在这个角度只看得到一条边，
+            // 立起来让三角形正面朝向窝口，才是一眼能认出来的「一块奶酪」；
+            // 而叠到第二层之后，堆头会高过眼睛，在暗墙上就是一个亮黄的剪影，隔着半个管廊也看得见。
+            Vector3[] pile =
+            {
+                new Vector3(-0.48f, 0.00f, 0.06f), new Vector3(-0.16f, 0.00f, 0.00f),
+                new Vector3(0.16f, 0.00f, 0.00f),  new Vector3(0.48f, 0.00f, 0.06f),
+                new Vector3(-0.30f, 0.22f, 0.04f), new Vector3(0.30f, 0.22f, 0.04f),
+            };
+
+            for (int i = 0; i < pile.Length; i++)
+            {
+                GameObject wedge = SpawnModelChild(CheeseModelPath, pileRoot.transform);
+                if (wedge == null) break;
+
+                wedge.name = "StoredCheese_" + i;
+
+                // 这块 FBX 本身是「竖着站」的（厚度在 X 轴、三角面躺在 YZ 平面）。
+                // 绕 Y 转 90° 把三角面转向窝口，再各偏一点角度，免得六块像复印出来的。
+                wedge.transform.localRotation = Quaternion.Euler(0f, 90f + i * 17f, 0f);
+                FitToHeight(wedge, 0.24f);
+                ApplyMaterial(wedge, cheeseMat);
+
+                // 关键：FitToHeight 只改缩放，模型的枢轴多半在包围盒中心 ——
+                // 直接 localPosition = pile[i] 会把每块奶酪埋掉一半。
+                // 所以先摆到目标点，再按包围盒把底面对齐到毯子表面。
+                wedge.transform.localPosition = pile[i];
+                Bounds wb = WorldBounds(wedge);
+                wedge.transform.position += Vector3.up * (matTop + pile[i].y - wb.min.y);
+
+                wedge.SetActive(false);
+            }
+
+            // 窝边的杂物：一个木箱 + 一块斜靠的板，让凹室不像一个空的收纳盒。
+            // 放在台子的后侧靠边 —— 摆在侧面会正好挡住最左边那块奶酪。
+            Box("Sewer_StashCrate", new Vector3(SewerStashX - 1.02f, platformTop + 0.27f, platformZ + 0.42f),
+                new Vector3(0.54f, 0.54f, 0.54f), metalMat);
+            GameObject plank = Box("Sewer_StashPlank", new Vector3(SewerStashX + 1.02f, platformTop + 0.50f, platformZ + 0.46f),
+                new Vector3(1.1f, 0.08f, 0.6f), metalMat);
+            plank.transform.rotation = Quaternion.Euler(0f, 18f, 62f);
+
+            SetRef(stash, "pileRoot", pileRoot.transform);
+            SetRef(stash, "glow", stashLight);
+
+            // ── 水声：两头各一个 3D 循环源，走近才听得见 ──
+            AudioClip loop = AssetDatabase.LoadAssetAtPath<AudioClip>(SewerLoopPath);
+            if (loop != null)
+            {
+                AddWaterAudio("Sewer_WaterLoop_A", new Vector3(SewerXMin + 16f, SewerFloorY + 0.5f, 0f), loop);
+                AddWaterAudio("Sewer_WaterLoop_B", new Vector3(SewerXMax - 16f, SewerFloorY + 0.5f, 0f), loop);
+            }
+            else
+            {
+                Debug.LogWarning("[SR] 找不到水流声：" + SewerLoopPath);
+            }
+
+            // ── 水里的漂浮物：几块木板/碎砖，给水面一点尺度感 ──
+            var random = new System.Random(4242);
+            for (int i = 0; i < 7; i++)
+            {
+                float x = Mathf.Lerp(SewerXMin + 4f, SewerXMax - 6f, (float)random.NextDouble());
+                float z = Mathf.Lerp(-halfWidth + 0.8f, halfWidth - 0.8f, (float)random.NextDouble());
+                GameObject debris = Box("Sewer_Debris", new Vector3(x, SewerFloorY + 0.10f, z),
+                    new Vector3(0.5f + (float)random.NextDouble() * 0.5f, 0.06f, 0.22f), metalMat);
+                debris.transform.rotation = Quaternion.Euler(0f, (float)random.NextDouble() * 360f, 0f);
+            }
+
+            // ── 真实感：水线苔痕 / 管卡 / 阀门 / 吊缆 / 滴水 ──
+            // 一条 72 米的长方体走廊，只靠灯和一张水面贴图是骗不了人的：
+            // 差的是「用过的痕迹」—— 水泡过的墙脚、锈、抱箍、乱拉的线、一直在滴的水。
+            Material mossMat = MakeMat("SewerMoss", new Color(0.11f, 0.16f, 0.10f), null);
+            Material rustMat = MakeMat("SewerRust", new Color(0.29f, 0.17f, 0.09f), null);
+            Material wireMat = MakeMat("SewerWire", new Color(0.05f, 0.05f, 0.06f), null);
+
+            AddSewerGrime(halfWidth, wallCenterY, mossMat, rustMat);
+            AddSewerPipeFittings(halfWidth, wallCenterY, metalMat, rustMat);
+            AddSewerCables(wireMat);
+            AddSewerDrips(mossMat, metalMat, random);
+
+            // ── 井盖上的蒸汽 ──
+            // 这是玩家在街上唯一能「看见」下水道的地方：一团一直往上冒的白汽。
+            // 没有它，井盖只是路面上一块圆铁片，没人会想到按 E。
+            Material steamMat = MakeSteamMat();
+            if (steamMat != null)
+            {
+                BuildManholeSteam(SewerHoleA, steamMat);
+                BuildManholeSteam(SewerHoleB, steamMat);
+            }
+
+            // ── 滴水声：随机在管廊里响一声 ──
+            // 循环水声是「一直在流」，滴水才是「这地方有顶、有水、很深」。
+            AudioClip dripClip = AssetDatabase.LoadAssetAtPath<AudioClip>(SewerDripPath);
+            if (dripClip != null)
+            {
+                var dripGo = new GameObject("Sewer_Drip");
+                var dripSrc = dripGo.AddComponent<AudioSource>();
+                dripSrc.clip = dripClip;
+                dripSrc.spatialBlend = 1f;
+                dripSrc.rolloffMode = AudioRolloffMode.Linear;
+                dripSrc.minDistance = 2f;
+                dripSrc.maxDistance = 24f;
+                dripSrc.volume = 0.6f;
+                dripSrc.playOnAwake = false;
+                dripGo.AddComponent<SRSewerDrip>().Configure(dripSrc);
+            }
+            else
+            {
+                Debug.LogWarning("[SR] 找不到滴水声：" + SewerDripPath);
+            }
+        }
+
+        /// <summary>墙脚的湿痕与锈迹：让「水有多高」看得出来，也让墙不再是一块干净的板。</summary>
+        private static void AddSewerGrime(float halfWidth, float wallCenterY, Material moss, Material rust)
+        {
+            // 水线：贴着墙脚一条深色带子。
+            foreach (int side in new[] { -1, 1 })
+            {
+                Box("Sewer_WaterLine",
+                    new Vector3((SewerXMin + SewerXMax) * 0.5f, SewerFloorY + 0.11f, side * (halfWidth - 0.05f)),
+                    new Vector3(SewerXMax - SewerXMin - 1.2f, 0.26f, 0.06f), moss);
+            }
+
+            // 不规则的污渍块：一块笔直的色带比没有更假，所以位置、高度、宽度都随机。
+            var rng = new System.Random(2025);
+            for (float x = SewerXMin + 3f; x < SewerXMax - 3f; x += 4.2f)
+            {
+                int side = rng.Next(2) == 0 ? -1 : 1;
+                float z = side * (halfWidth - 0.055f);
+                float h = 0.30f + (float)rng.NextDouble() * 0.95f;
+
+                Box("Sewer_Grime", new Vector3(x + (float)rng.NextDouble() * 1.6f, SewerFloorY + 0.10f + h * 0.5f, z),
+                    new Vector3(0.7f + (float)rng.NextDouble() * 1.5f, h, 0.05f), moss);
+
+                // 锈：偶尔一条从上面淌下来的。
+                if (rng.Next(3) != 0) continue;
+                Box("Sewer_RustStreak", new Vector3(x, wallCenterY + 0.22f, z),
+                    new Vector3(0.13f, 1.7f, 0.05f), rust);
+            }
+        }
+
+        /// <summary>管卡与阀门：给顶上的管道一点「是被人装上去的」的证据。</summary>
+        private static void AddSewerPipeFittings(float halfWidth, float wallCenterY, Material metal, Material rust)
+        {
+            for (float x = SewerXMin + 3f; x < SewerXMax - 2f; x += 3f)
+            {
+                Box("Sewer_PipeClamp", new Vector3(x, SewerCeilY + 0.05f, halfWidth - 0.22f),
+                    new Vector3(0.10f, 0.22f, 0.28f), metal);
+            }
+
+            for (int i = 0; i < 2; i++)
+            {
+                float x = SewerXMin + 18f + i * 26f;
+                Box("Sewer_ValveStem", new Vector3(x, wallCenterY - 0.55f, halfWidth - 0.18f),
+                    new Vector3(0.07f, 0.34f, 0.26f), rust);
+
+                GameObject wheel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                wheel.name = "Sewer_ValveWheel";
+                UnityEngine.Object.DestroyImmediate(wheel.GetComponent<Collider>());
+                wheel.transform.position = new Vector3(x, wallCenterY - 0.55f, halfWidth - 0.36f);
+                wheel.transform.rotation = Quaternion.Euler(90f, 0f, 0f);   // 圆柱默认沿 Y，转成轮面朝向管廊
+                wheel.transform.localScale = new Vector3(0.44f, 0.035f, 0.44f);
+                wheel.GetComponent<Renderer>().sharedMaterial = rust;
+            }
+        }
+
+        /// <summary>顶上乱拉的线缆。只看剪影，不参与碰撞。</summary>
+        private static void AddSewerCables(Material wire)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                float z = -1.0f + i * 1.0f;
+                float y = SewerCeilY - 0.10f - (i == 1 ? 0.05f : 0f);
+
+                for (float x = SewerXMin + 2f; x < SewerXMax - 2f; x += 6f)
+                {
+                    Box("Sewer_Cable", new Vector3(x + 3f, y, z), new Vector3(6f, 0.035f, 0.035f), wire);
+                }
+            }
+        }
+
+        /// <summary>几处一直在滴的水：一根几乎看不见的细流 + 水面一圈涟漪。</summary>
+        private static void AddSewerDrips(Material moss, Material metal, System.Random rng)
+        {
+            float top = SewerCeilY - 0.02f;
+            float bottom = SewerFloorY + 0.07f;
+
+            for (int i = 0; i < 5; i++)
+            {
+                float x = Mathf.Lerp(SewerXMin + 8f, SewerXMax - 8f, (float)rng.NextDouble());
+                float z = Mathf.Lerp(-1.6f, 1.6f, (float)rng.NextDouble());
+
+                Box("Sewer_DripStream", new Vector3(x, (top + bottom) * 0.5f, z),
+                    new Vector3(0.02f, top - bottom, 0.02f), metal);
+
+                GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                ring.name = "Sewer_Ripple";
+                UnityEngine.Object.DestroyImmediate(ring.GetComponent<Collider>());
+                ring.transform.position = new Vector3(x, SewerFloorY + 0.075f, z);
+                ring.transform.localScale = new Vector3(0.6f, 0.004f, 0.6f);
+                ring.GetComponent<Renderer>().sharedMaterial = moss;
+            }
+        }
+
+        private static Material MakeSteamMat()
+        {
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(SteamTexPath);
+            if (tex == null)
+            {
+                Debug.LogWarning("[SR] 找不到蒸汽贴图：" + SteamTexPath);
+                return null;
+            }
+
+            string path = MatRoot + "/ManholeSteam.mat";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                Shader shader = Shader.Find("Legacy Shaders/Particles/Alpha Blended");
+                if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
+                if (shader == null) shader = Shader.Find("Sprites/Default");
+                mat = new Material(shader);
+                AssetDatabase.CreateAsset(mat, path);
+            }
+
+            mat.mainTexture = tex;
+            // Legacy 粒子着色器里 _TintColor 默认是 0.5 的"中性灰"，
+            // 只设 mat.color（Standard 的 _Color）对它是无效的 —— 这就是之前蒸汽一直发灰的原因。
+            mat.SetColor("_TintColor", new Color(0.96f, 0.98f, 1.00f, 0.92f));
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        /// <summary>
+        /// 井盖蒸汽：两层。
+        ///   底层（Base）—— 贴着铁篦子的一小团翻滚白汽，短命、慢、亮，负责"这里在冒东西"；
+        ///   上层（Plume）—— 从井口慢慢升起的细柱，长命、变大、变淡，负责"它一直在漏气"。
+        /// 只做一层时，要么底部太稀看不见，要么整根柱子像一根白棍子。
+        /// </summary>
+        private static void BuildManholeSteam(Vector2 hole, Material mat)
+        {
+            Vector3 basePos = new Vector3(hole.x, 0.06f, hole.y);
+
+            // ── 上层：升腾的汽柱 ──
+            var go = new GameObject("Sewer_Steam_" + hole.x.ToString("F0"));
+            go.transform.position = basePos;
+
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var main = ps.main;
+            main.duration = 6f;
+            main.loop = true;
+            main.playOnAwake = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(3.8f, 6.2f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.46f, 0.88f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.52f, 0.96f);
+            main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startColor = new Color(1f, 1f, 1f, 1f);
+            main.gravityModifier = -0.03f;               // 负重力：自己往上飘
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 170;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 17f;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 13f;
+            shape.radius = 0.28f;
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                new Keyframe(0f, 0.55f), new Keyframe(0.35f, 1.05f), new Keyframe(1f, 2.60f)));
+
+            var color = ps.colorOverLifetime;
+            color.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.34f, 0.14f),
+                        new GradientAlphaKey(0.22f, 0.55f), new GradientAlphaKey(0f, 1f) });
+            color.color = new ParticleSystem.MinMaxGradient(grad);
+
+            var rot = ps.rotationOverLifetime;
+            rot.enabled = true;
+            rot.z = new ParticleSystem.MinMaxCurve(-0.45f, 0.45f);
+
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 0.52f;
+            noise.frequency = 0.26f;
+            noise.scrollSpeed = 0.34f;
+
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.sharedMaterial = mat;
+            renderer.sortingFudge = -4f;
+
+            // ── 底层：井口那一小团翻滚的汽 ──
+            var lowGo = new GameObject("Sewer_SteamBase_" + hole.x.ToString("F0"));
+            lowGo.transform.SetParent(go.transform, false);
+            lowGo.transform.position = basePos + Vector3.up * 0.05f;
+
+            var low = lowGo.AddComponent<ParticleSystem>();
+            low.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var lm = low.main;
+            lm.duration = 4f;
+            lm.loop = true;
+            lm.playOnAwake = true;
+            lm.startLifetime = new ParticleSystem.MinMaxCurve(1.1f, 2.1f);
+            lm.startSpeed = new ParticleSystem.MinMaxCurve(0.10f, 0.30f);
+            lm.startSize = new ParticleSystem.MinMaxCurve(0.34f, 0.62f);
+            lm.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            lm.startColor = new Color(1f, 1f, 1f, 1f);
+            lm.gravityModifier = -0.04f;
+            lm.simulationSpace = ParticleSystemSimulationSpace.World;
+            lm.maxParticles = 60;
+
+            var le = low.emission;
+            le.rateOverTime = 12f;
+
+            var ls = low.shape;
+            ls.shapeType = ParticleSystemShapeType.Cone;
+            ls.angle = 38f;
+            ls.radius = 0.30f;
+            ls.rotation = new Vector3(-90f, 0f, 0f);
+
+            var lsize = low.sizeOverLifetime;
+            lsize.enabled = true;
+            lsize.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                new Keyframe(0f, 0.5f), new Keyframe(0.4f, 1.0f), new Keyframe(1f, 1.55f)));
+
+            var lcolor = low.colorOverLifetime;
+            lcolor.enabled = true;
+            var lgrad = new Gradient();
+            lgrad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.30f, 0.18f), new GradientAlphaKey(0f, 1f) });
+            lcolor.color = new ParticleSystem.MinMaxGradient(lgrad);
+
+            var lr = lowGo.GetComponent<ParticleSystemRenderer>();
+            lr.renderMode = ParticleSystemRenderMode.Billboard;
+            lr.sharedMaterial = mat;
+            lr.sortingFudge = -5f;
+        }
+
+        private static void CeilingSlab(float x0, float x1, float y, float halfWidth, Material mat)
+        {
+            if (x1 - x0 < 0.05f) return;
+
+            Box("Sewer_Ceiling", new Vector3((x0 + x1) * 0.5f, y, 0f),
+                new Vector3(x1 - x0, 0.3f, halfWidth * 2f + 0.8f), mat);
+        }
+
+        private static void CeilingAroundHole(Vector2 hole, float halfX, float halfZ, float y, float halfWidth,
+            Material mat)
+        {
+            float zNorthEdge = halfWidth;
+            float zSouthEdge = -halfWidth;
+
+            float north0 = hole.y + halfZ;
+            float south1 = hole.y - halfZ;
+
+            if (zNorthEdge - north0 > 0.05f)
+            {
+                Box("Sewer_Ceiling_N", new Vector3(hole.x, y, (north0 + zNorthEdge) * 0.5f),
+                    new Vector3(halfX * 2f, 0.3f, zNorthEdge - north0), mat);
+            }
+
+            if (south1 - zSouthEdge > 0.05f)
+            {
+                Box("Sewer_Ceiling_S", new Vector3(hole.x, y, (zSouthEdge + south1) * 0.5f),
+                    new Vector3(halfX * 2f, 0.3f, south1 - zSouthEdge), mat);
+            }
+        }
+
+        private static void AddPipe(string name, Vector3 position, float length, float radius, Material mat)
+        {
+            GameObject pipe = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pipe.name = name;
+            UnityEngine.Object.DestroyImmediate(pipe.GetComponent<Collider>());
+            pipe.transform.position = position;
+            pipe.transform.rotation = Quaternion.Euler(0f, 0f, 90f);   // 圆柱默认沿 Y，转 90° 变成沿 X
+            pipe.transform.localScale = new Vector3(radius, length * 0.5f, radius);
+            pipe.GetComponent<Renderer>().sharedMaterial = mat;
+        }
+
+        /// <summary>井盖（街道上）与梯子（下水道里）成对出现，传送互为反向。</summary>
+        private static void BuildManhole(Vector2 hole, int index, string letter, Material wallMat, Material metalMat)
+        {
+            // 井口竖井：从顶板孔一直通到街面，四面薄墙挡住外面的天光。
+            // 高度 = 顶板底（-1.05）到街面（0.05），所以中心在两者中间。
+            float shaftCenterY = (SewerCeilY + 0.05f) * 0.5f;
+
+            Box("Sewer_ShaftW", new Vector3(hole.x - 0.67f, shaftCenterY, hole.y),
+                new Vector3(0.1f, -SewerCeilY + 0.05f, 1.22f), wallMat);
+            Box("Sewer_ShaftE", new Vector3(hole.x + 0.67f, shaftCenterY, hole.y),
+                new Vector3(0.1f, -SewerCeilY + 0.05f, 1.22f), wallMat);
+            Box("Sewer_ShaftN", new Vector3(hole.x, shaftCenterY, hole.y + 0.60f),
+                new Vector3(1.24f, -SewerCeilY + 0.05f, 0.1f), wallMat);
+            Box("Sewer_ShaftS", new Vector3(hole.x, shaftCenterY, hole.y - 0.60f),
+                new Vector3(1.24f, -SewerCeilY + 0.05f, 0.1f), wallMat);
+
+            // 梯子：两根立杆 + 八级横档，贴在南侧井壁（老鼠看得见「怎么上去」）。
+            float ladderZ = hole.y - 0.46f;
+            float ladderBottom = SewerFloorY + 0.05f;
+            float ladderTop = -0.12f;
+            float ladderHeight = ladderTop - ladderBottom;
+
+            Box("Sewer_LadderRailL", new Vector3(hole.x - 0.34f, ladderBottom + ladderHeight * 0.5f, ladderZ),
+                new Vector3(0.06f, ladderHeight, 0.06f), metalMat);
+            Box("Sewer_LadderRailR", new Vector3(hole.x + 0.34f, ladderBottom + ladderHeight * 0.5f, ladderZ),
+                new Vector3(0.06f, ladderHeight, 0.06f), metalMat);
+
+            for (float y = ladderBottom + 0.25f; y < ladderTop; y += 0.33f)
+            {
+                Box("Sewer_LadderRung", new Vector3(hole.x, y, ladderZ),
+                    new Vector3(0.74f, 0.05f, 0.06f), metalMat);
+            }
+
+            // 街面上的井盖：一个压扁的圆柱 + 一圈底座。它同时是「按 E 下去」的交互点。
+            GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ring.name = "Sewer_ManholeRing";
+            ring.transform.position = new Vector3(hole.x, 0.012f, hole.y);
+            ring.transform.localScale = new Vector3(1.54f, 0.012f, 1.54f);
+            ring.GetComponent<Renderer>().sharedMaterial = metalMat;
+            UnityEngine.Object.DestroyImmediate(ring.GetComponent<Collider>());
+
+            GameObject cover = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            cover.name = "Sewer_ManholeCover_" + letter;
+            cover.transform.position = new Vector3(hole.x, 0.048f, hole.y);
+            cover.transform.localScale = new Vector3(1.3f, 0.035f, 1.3f);
+            cover.GetComponent<Renderer>().sharedMaterial = metalMat;
+            UnityEngine.Object.DestroyImmediate(cover.GetComponent<Collider>());
+
+            var down = cover.AddComponent<SRManhole>();
+            SetInt(down, "id", index);
+            SetString(down, "label", "Manhole_" + letter);
+            SetVector3(down, "targetPosition",
+                new Vector3(hole.x, SewerFloorY + 0.12f, hole.y > 0f ? hole.y - 1.6f : hole.y + 1.6f));
+            SetFloat(down, "targetYaw", hole.y > 0f ? 270f : 90f);
+            SetFloat(down, "radius", 0.95f);
+            SetBool(down, "ratsOnly", true);
+            SetBool(down, "isExit", false);
+
+            // 梯脚：按 E 回到街面，落点在井盖旁边（不是井盖上，免得一上来又提示下去）。
+            var ladder = new GameObject("Sewer_LadderPoint_" + letter);
+            ladder.transform.position = new Vector3(hole.x, SewerFloorY + 0.1f, ladderZ);
+            var up = ladder.AddComponent<SRManhole>();
+            SetInt(up, "id", index + 10);
+            SetString(up, "label", "Ladder_" + letter);
+            SetVector3(up, "targetPosition", new Vector3(hole.x + 1.35f, 0.12f, hole.y));
+            SetFloat(up, "targetYaw", 90f);
+            SetFloat(up, "radius", 0.85f);
+            SetBool(up, "ratsOnly", true);
+            SetBool(up, "isExit", true);
+
+            // 井盖边一盏很弱的路灯反射：黄昏时能在路面上找到这两个圆。
+            var glowGo = new GameObject("Sewer_ManholeGlow");
+            glowGo.transform.position = new Vector3(hole.x, 0.55f, hole.y);
+            var glow = glowGo.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = new Color(1f, 0.72f, 0.42f);
+            glow.intensity = 0.55f;
+            glow.range = 3.4f;
+            glow.shadows = LightShadows.None;
+        }
+
+        private static void AddWaterAudio(string name, Vector3 position, AudioClip clip)
+        {
+            var go = new GameObject(name);
+            go.transform.position = position;
+
+            var source = go.AddComponent<AudioSource>();
+            source.clip = clip;
+            source.loop = true;
+            source.playOnAwake = true;
+            source.spatialBlend = 1f;
+            source.volume = 0.55f;
+            source.minDistance = 2f;
+            source.maxDistance = 34f;
+            source.rolloffMode = AudioRolloffMode.Logarithmic;
+            source.dopplerLevel = 0f;
+        }
+
+        private static Material MakeWaterMat(string name, string texturePath)
+        {
+            string path = MatRoot + "/" + name + ".mat";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(Shader.Find("Standard"));
+                AssetDatabase.CreateAsset(mat, path);
+            }
+
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
+            if (tex != null) mat.mainTexture = tex;
+
+            // Standard 的 Fade 模式：半透明、不写深度，水面才透出下面的地面。
+            mat.SetFloat("_Mode", 3f);
+            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetInt("_ZWrite", 0);
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.EnableKeyword("_ALPHABLEND_ON");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.renderQueue = 3000;
+
+            // 颜色不能太亮：贴地的相机看出去，水面占了下半屏，太亮就变成一层发光的雾。
+            // 高光也要收一收，否则 72 米长的水面会把天空盒糊成一片奶白。
+            mat.color = new Color(0.30f, 0.52f, 0.48f, 0.55f);
+            mat.SetFloat("_Glossiness", 0.55f);
+            mat.SetFloat("_Metallic", 0.0f);
+            mat.mainTextureScale = new Vector2(16f, 3f);
+            EditorUtility.SetDirty(mat);
+            return mat;
         }
 
         private static GameObject BuildVault(Material wallMat, Material panelMat, Material leverMat,
@@ -741,6 +1764,241 @@ namespace StrayRat.EditorTools
             go.transform.SetParent(parent, true);
         }
 
+        /// <summary>
+        /// 两樘自动感应平移门。静态的门框 / 玻璃幕墙 / 门机箱在 SRBlock 的合并网格里，
+        /// 这里只做「会动的两扇」：铝框 + 玻璃 + 前缘密封条，由 SRAutoDoor 按玩家距离平移。
+        ///
+        /// 门扇一律**不挂碰撞体** —— 自动门万一没滑开，玩家也不该被锁在门外。
+        /// </summary>
+        private static void BuildAutoDoors()
+        {
+            if (SRBlock.SlidingDoors.Count == 0) return;
+            SRBlock.MatSet set = SRBlock.LastMat;
+            if (set == null || set.shopGlass == null || set.shopAlu == null)
+            {
+                Debug.LogWarning("[SR] 缺店门材质，自动门没生成");
+                return;
+            }
+
+            var root = new GameObject("AutoDoors");
+
+            foreach (SRBlock.SlidingDoorSpec spec in SRBlock.SlidingDoors)
+            {
+                var doorGo = new GameObject("AutoDoor");
+                doorGo.transform.SetParent(root.transform, false);
+                doorGo.transform.position = spec.Center;
+
+                // 两扇略重叠 2 公分：关严时中间不留缝
+                float leafW = spec.Width * 0.5f + 0.02f;
+                float h = spec.Height;
+
+                // lead 指的是「收口朝哪一侧」（本地 X 方向）：左扇的收口在 +X，右扇在 -X。
+                // 原来两边写反了 —— 窄边框跑到外沿、中缝反而各留 4.5 公分宽框，
+                // 关上门看起来就是门中间杵着一根 9 公分的柱子。
+                GameObject left = BuildDoorLeaf(doorGo.transform, "LeafL",
+                    new Vector3(-leafW * 0.5f, h * 0.5f, 0f), leafW, h, set, 1f);
+                GameObject right = BuildDoorLeaf(doorGo.transform, "LeafR",
+                    new Vector3(leafW * 0.5f, h * 0.5f, 0f), leafW, h, set, -1f);
+
+                var door = doorGo.AddComponent<SRAutoDoor>();
+                door.leftLeaf = left.transform;
+                door.rightLeaf = right.transform;
+                door.travel = leafW - 0.04f;
+                door.halfWidth = spec.Width * 0.5f + 0.9f;
+                door.openRadius = 3.2f;
+            }
+
+            Debug.Log("[SR] 自动门 " + SRBlock.SlidingDoors.Count + " 樘");
+        }
+
+        /// <summary>一扇门：玻璃 + 铝框 + 收口密封条。lead = 收口所在的本地 X 方向（+1 右 / -1 左）。</summary>
+        private static GameObject BuildDoorLeaf(Transform parent, string name, Vector3 localPos,
+                                                float w, float h, SRBlock.MatSet set, float lead)
+        {
+            var leaf = new GameObject(name);
+            leaf.transform.SetParent(parent, false);
+            leaf.transform.localPosition = localPos;
+
+            // 玻璃
+            Part(leaf.transform, "Glass", Vector3.zero,
+                 new Vector3(w - 0.055f, h - 0.055f, 0.012f), set.shopGlass);
+            // 玻璃上的斜向反光（和固定幕墙同一张图）：不然两扇透明门就是两根空框
+            if (set.glare != null)
+                Part(leaf.transform, "Glare", new Vector3(0f, 0f, -0.008f),
+                     new Vector3(w - 0.075f, h - 0.075f, 0.002f), set.glare);
+            // 四边铝框
+            // 上下横框 5 公分；外侧竖框 4.5 公分；**对开那一侧只做 2.4 公分**。
+            // 原来四边都是 5 公分，两扇合上时中间就是一根 10 公分的灰柱子 —— 关着门看像门被堵住了。
+            float bar = 0.05f;
+            float outer = 0.045f;
+            float leadBar = 0.024f;
+            Part(leaf.transform, "FrameTop", new Vector3(0f, h * 0.5f - bar * 0.5f, 0f),
+                 new Vector3(w, bar, 0.045f), set.shopAlu);
+            Part(leaf.transform, "FrameBottom", new Vector3(0f, -h * 0.5f + bar * 0.5f, 0f),
+                 new Vector3(w, bar, 0.045f), set.shopAlu);
+            Part(leaf.transform, "FrameOut", new Vector3(-lead * (w * 0.5f - outer * 0.5f), 0f, 0f),
+                 new Vector3(outer, h, 0.045f), set.shopAlu);
+            Part(leaf.transform, "FrameLead", new Vector3(lead * (w * 0.5f - leadBar * 0.5f), 0f, 0f),
+                 new Vector3(leadBar, h, 0.042f), set.shopAlu);
+            // 收口那一侧一道橡皮密封条（细，但正对着看就是一条黑线，门才像门）
+            Part(leaf.transform, "Seal", new Vector3(lead * (w * 0.5f - 0.010f), 0f, 0f),
+                 new Vector3(0.014f, h - 0.09f, 0.052f), set.shopMat);
+
+            return leaf;
+        }
+
+        private static GameObject Part(Transform parent, string name, Vector3 localPos,
+                                       Vector3 size, Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = size;
+            go.GetComponent<Renderer>().sharedMaterial = mat;
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
+            return go;
+        }
+
+        /// <summary>
+        /// 商店里能吃的东西：坐标由 SRBlock 在生成超市 / 肉店时登记，这里只负责让它们真的存在。
+        /// 每一块都是独立的 NetworkObject —— 吃掉状态要同步，谁先抢到谁回耐力。
+        /// </summary>
+        private static void BuildShopFood()
+        {
+            if (SRBlock.FoodSpots.Count == 0)
+            {
+                Debug.LogWarning("[SR] 没有商店食物点：SRBlock 里两间店没生成？");
+                return;
+            }
+
+            var root = new GameObject("ShopFood");
+            Material produceMat = MakeMat("FoodProduce", new Color(0.52f, 0.70f, 0.28f), null);
+            Material meatMat = MakeMat("FoodMeat", new Color(0.78f, 0.34f, 0.30f), null);
+            Material boneMat = MakeMat("FoodBone", new Color(0.92f, 0.89f, 0.80f), null);
+
+            // 一点自发光：店里本来就没有实时光，纯反照率的食物会糊成一团深色，
+            // 而"看得见才敢走进去拿"。
+            Emissive(produceMat, new Color(0.06f, 0.10f, 0.03f));
+            Emissive(meatMat, new Color(0.12f, 0.04f, 0.04f));
+            Emissive(boneMat, new Color(0.05f, 0.05f, 0.04f));
+
+            // 有贴图的肉/果菜材质（SRBlock 建店时已经做好）：方块红肉在老鼠眼里就是一块红砖，
+            // 这里优先用带花纹的那套。
+            SRBlock.MatSet set = SRBlock.LastMat;
+            Material meatTex = set != null && set.meatRaw != null ? set.meatRaw : meatMat;
+            Material fatTex = set != null && set.meatFat != null ? set.meatFat : boneMat;
+            Material boneTex = set != null && set.meatBone != null ? set.meatBone : boneMat;
+
+            int index = 0;
+            foreach (SRBlock.ShopFoodSpot spot in SRBlock.FoodSpots)
+            {
+                var go = new GameObject("ShopFood_" + index);
+                go.transform.SetParent(root.transform, false);
+                go.transform.position = spot.Pos;
+                go.AddComponent<NetworkObject>();
+
+                var food = go.AddComponent<SRFood>();
+                SetInt(food, "kind", spot.Kind);
+
+                GameObject visual = spot.Kind == SRFood.KindMeat
+                    ? BuildMeatVisual(meatTex, fatTex, boneTex, index)
+                    : BuildProduceVisual(produceMat, set, index);
+
+                visual.name = "Visual";
+                visual.transform.SetParent(go.transform, false);
+                visual.transform.localPosition = Vector3.zero;
+                visual.transform.localRotation = Quaternion.Euler(0f, index * 53f, 0f);
+
+                SetRef(food, "visual", visual);
+                index++;
+            }
+
+            Debug.Log("[SR] 商店食物 " + index + " 份");
+        }
+
+        private static GameObject BuildProduceVisual(Material fallback, SRBlock.MatSet set, int index)
+        {
+            var root = new GameObject("Produce");
+            Material mat = fallback;
+
+            // 有果菜色板就用它：绿卷心菜 / 红苹果 / 橙子按序轮换，一堆里不会全是同一个颜色。
+            if (set != null && set.fruit != null && set.fruit.Length > 0)
+                mat = set.fruit[index % set.fruit.Length];
+
+            var body = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            body.name = "Body";
+            body.transform.SetParent(root.transform, false);
+            body.transform.localScale = new Vector3(0.19f, 0.17f, 0.19f);
+            body.transform.localPosition = new Vector3(0f, 0.085f, 0f);
+            UnityEngine.Object.DestroyImmediate(body.GetComponent<Collider>());
+            body.GetComponent<Renderer>().sharedMaterial = mat;
+
+            // 两颗一组，看着像"一把菜"而不是一颗球
+            if (index % 2 == 0)
+            {
+                var extra = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                extra.name = "Extra";
+                extra.transform.SetParent(root.transform, false);
+                extra.transform.localScale = new Vector3(0.14f, 0.13f, 0.14f);
+                extra.transform.localPosition = new Vector3(0.15f, 0.065f, 0.03f);
+                UnityEngine.Object.DestroyImmediate(extra.GetComponent<Collider>());
+                extra.GetComponent<Renderer>().sharedMaterial = mat;
+            }
+
+            return root;
+        }
+
+        /// <summary>
+        /// 一片切肉：扁椭球肉 + 下面露一圈白色脂肪 + 一根骨头。
+        ///
+        /// 原来是 26×13×20 公分的方块 —— 老鼠视角下那就是一块红砖，
+        /// 而它正好摆在玩家够得着的地方，是整个肉店里被看得最仔细的物体。
+        /// </summary>
+        private static GameObject BuildMeatVisual(Material meat, Material fat, Material bone, int index)
+        {
+            var root = new GameObject("Meat");
+
+            // 脂肪边：压扁的白圆柱，比肉大一圈，从下面露出来
+            var fatGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            fatGo.name = "Fat";
+            fatGo.transform.SetParent(root.transform, false);
+            fatGo.transform.localScale = new Vector3(0.276f, 0.010f, 0.228f);
+            fatGo.transform.localPosition = new Vector3(0f, 0.020f, 0f);
+            UnityEngine.Object.DestroyImmediate(fatGo.GetComponent<Collider>());
+            fatGo.GetComponent<Renderer>().sharedMaterial = fat;
+
+            // 肉：扁圆柱（一片切好的牛排），比脂肪小一圈 —— 脂肪只在边缘露出细细一条
+            // 之前这里用的是压扁的球体，球顶是个圆穹 → 一块红饼扣在白盘上，读成汉堡。
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            body.name = "Body";
+            body.transform.SetParent(root.transform, false);
+            body.transform.localScale = new Vector3(0.252f, 0.023f, 0.206f);
+            body.transform.localPosition = new Vector3(0f, 0.043f, 0f);
+            body.transform.localRotation = Quaternion.Euler(0f, index * 37f, 0f);
+            UnityEngine.Object.DestroyImmediate(body.GetComponent<Collider>());
+            body.GetComponent<Renderer>().sharedMaterial = meat;
+
+            // 骨头：横躺在肉片边上，一半压在肉下面，露出来的才是骨节
+            var boneGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            boneGo.name = "Bone";
+            boneGo.transform.SetParent(root.transform, false);
+            boneGo.transform.localScale = new Vector3(0.026f, 0.062f, 0.026f);
+            boneGo.transform.localPosition = new Vector3(0.088f, 0.030f, -0.030f);
+            boneGo.transform.localRotation = Quaternion.Euler(0f, index * 37f + 18f, 82f);
+            UnityEngine.Object.DestroyImmediate(boneGo.GetComponent<Collider>());
+            boneGo.GetComponent<Renderer>().sharedMaterial = bone;
+
+            return root;
+        }
+
+        private static void Emissive(Material mat, Color color)
+        {
+            mat.EnableKeyword("_EMISSION");
+            mat.SetColor("_EmissionColor", color);
+            EditorUtility.SetDirty(mat);
+        }
+
         private static void BuildCheeses(Material cheeseMat, Material spill)
         {
             // 所有奶酪点 + 它们在哪些局上场（levelMask）。每关的数量必须和 SRLevels 表一致：
@@ -748,13 +2006,13 @@ namespace StrayRat.EditorTools
             Vector3 f = FridgeOrigin;
             var spots = new List<(string name, Vector3 pos, int mask, float originY)>
             {
-                ("Cheese_1", new Vector3(12f, 0f, -6.4f),   L1 | MP, 0.8f),       // 主街南侧店门前
+                ("Cheese_1", new Vector3(12f, 0f, -5.4f),   L1 | MP, 0.8f),       // 主街南侧店门前
                 ("Cheese_2", new Vector3(72f, 0f, -23f),    L2 | L3 | MP, 0.8f),  // 后巷东段
                 ("Cheese_3", new Vector3(31f, 0f, -24.3f),  L3 | MP, 0.8f),       // 储物间里（要开门）
-                ("Cheese_4", new Vector3(-5f, 0f, 7.0f),    L1, 0.8f),            // 主街北侧人行道西头
+                ("Cheese_4", new Vector3(-5f, 0f, 5.6f),    L1, 0.8f),            // 主街北侧人行道西头
                 ("Cheese_5", new Vector3(44.2f, 0f, 18f),   L2, 0.8f),            // 横街北段西侧人行道
                 ("Cheese_6", new Vector3(29f, 0f, -15f),    L2, 0.8f),            // 庭院
-                ("Cheese_7", new Vector3(90f, 0f, 6.8f),    L3, 0.8f),            // 主街北侧人行道东段
+                ("Cheese_7", new Vector3(90f, 0f, 5.6f),    L3, 0.8f),            // 主街北侧人行道东段
                 ("Cheese_8", new Vector3(96f, 0f, -25.5f),  L3, 0.8f),            // 后巷东头、老鼠洞前
 
                 // 冰箱：y = 那一层的板顶，射线从板顶上方 0.4 米往下找。
@@ -995,6 +2253,8 @@ namespace StrayRat.EditorTools
                 FitToHeight(model, 0.42f);
                 Bounds mb = WorldBounds(model);
                 model.transform.position += Vector3.up * (root.transform.position.y - mb.min.y);
+                // 机器人猫的位移由 SRCatBot 驱动，腿由同一套程序化骨骼按位移摆动。
+                RigCat(model, root);
             }
             else
             {
@@ -1189,6 +2449,22 @@ namespace StrayRat.EditorTools
             // 绕 Y 轴转不会改变高度范围，但模型轴心不在中心时仍可能差一点，再校一次。
             b = WorldBounds(go);
             go.transform.position += Vector3.up * (position.y - b.min.y);
+        }
+
+        /// <summary>
+        /// 把模型原地转 180°（绕 Y）。猫模型的脸朝 +Z，而角色前进方向是 -Z。
+        /// 绕自身枢轴转会把身体甩到一边（枢轴不在网格中心），所以转完按包围盒把 XZ 拉回去。
+        /// </summary>
+        private static void FaceForward180(GameObject model)
+        {
+            Bounds before = WorldBounds(model);
+            Vector3 centerBefore = before.center;
+
+            model.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+            Bounds after = WorldBounds(model);
+            model.transform.position += new Vector3(
+                centerBefore.x - after.center.x, 0f, centerBefore.z - after.center.z);
         }
 
         private static Bounds WorldBounds(GameObject go)

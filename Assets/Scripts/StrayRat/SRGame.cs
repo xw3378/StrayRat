@@ -141,6 +141,13 @@ namespace StrayRat
         }
 
         // ── 角色分配 ───────────────────────────────────────────────────
+        /// <summary>
+        /// 调试用：让房主直接当猫。网页版由 SRSessionBootstrap 的 <c>?hostcat=1</c> 调用，
+        /// 只为在浏览器里确认猫的四条腿在动；正常玩家不会碰到。
+        /// 必须在第一次 AssignMissingRoles 之前生效（场景已加载、还没开局）。
+        /// </summary>
+        public void DebugHostPlaysCat() => hostPlaysCat = true;
+
         private IEnumerator AssignRolesLoop()
         {
             while (IsSpawned)
@@ -236,6 +243,57 @@ namespace StrayRat
             ServerEnd(WinnerRats);
         }
 
+        // ── 叼着奶酪去下水道（联机） ───────────────────────────────────
+        /// <summary>
+        /// 服务器：一块奶酪被叼起来。这时候还不算分 —— 必须送到下水道的窝里。
+        /// 这一段路就是新加的紧张感：叼着奶酪跑得慢、脚步声还更响，猫有机会截下来。
+        /// </summary>
+        public void ServerCheesePickedUp(SRCheese cheese, ulong ratClientId)
+        {
+            if (!IsServer || _ended.Value || cheese == null || cheese.Collected) return;
+
+            SRRole rat = RoleObjectOf(ratClientId);
+            if (rat == null || !rat.IsRat || rat.Caught || rat.Carrying) return;
+
+            // 服务器用自己的坐标复算 —— 客户端说「我捡到了」不算数。
+            if (Vector3.Distance(cheese.transform.position, rat.transform.position) > 2.4f) return;
+
+            cheese.SetServerCarried();
+            rat.ServerSetCarried(cheese);
+
+            CheesePickedClientRpc(ratClientId);
+            Debug.Log("[SR] " + rat.RoleLabel + " 叼起奶酪 " + cheese.name);
+        }
+
+        /// <summary>服务器：这只老鼠把嘴里的奶酪放进了下水道的窝里 —— 到这一步才计分。</summary>
+        public void ServerCheeseStored(SRRole rat)
+        {
+            if (!IsServer || _ended.Value || rat == null || !rat.IsSpawned) return;
+            if (!rat.IsRat || rat.Caught) return;
+
+            SRCheese cheese = rat.ServerCarried;
+            if (cheese == null) return;
+
+            SRCheeseStash stash = SRCheeseStash.Active;
+            if (stash == null) return;
+            if (Vector3.Distance(stash.transform.position, rat.transform.position) > stash.StoreRadius + 0.9f) return;
+
+            rat.ServerSetCarried(null);
+            cheese.SetServerStored();
+            stash.ServerAdd(1);
+
+            if (rat.Role == SRRole.RoleRatA) _scoreA.Value++;
+            else _scoreB.Value++;
+
+            _cheeseLeft.Value = Mathf.Max(0, _cheeseLeft.Value - 1);
+            CheeseStoredClientRpc(rat.RoleLabel, _cheeseLeft.Value);
+
+            Debug.Log("[SR] " + rat.RoleLabel + " 把奶酪存进下水道，剩余 " + _cheeseLeft.Value);
+
+            if (_cheeseLeft.Value > 0) return;
+            ServerEnd(WinnerRats);
+        }
+
         // ── 抓老鼠 ─────────────────────────────────────────────────────
         /// <summary>服务器：猫抓住了这只老鼠 → 它变成鬼魂。</summary>
         public void ServerCatchRat(SRRole rat, ulong catClientId)
@@ -248,6 +306,14 @@ namespace StrayRat
             {
                 _director.ServerOnCatch(rat);
                 return;
+            }
+
+            // 叼着奶酪被抓：奶酪掉在原地。猫不能靠抓人把整局进度直接抹掉。
+            if (rat.Carrying)
+            {
+                SRCheese dropped = rat.ServerCarried;
+                rat.ServerSetCarried(null);
+                if (dropped != null) dropped.SetServerDropped(rat.transform.position + Vector3.up * 0.05f);
             }
 
             rat.SetServerCaught(true);
@@ -397,6 +463,11 @@ namespace StrayRat
             _ghostTimers.Clear();
 
             ServerApplyCheeseSet(_activeCheeseMask);
+
+            // 窝也清空：上一局存进去的那几块不能留着当战绩。
+            SRCheeseStash stash = SRCheeseStash.Active;
+            if (stash != null) stash.ServerReset();
+
             _winner.Value = WinnerNone;
             _ended.Value = false;
             _startedAt = Time.time;
@@ -404,6 +475,7 @@ namespace StrayRat
             foreach (SRRole role in FindObjectsOfType<SRRole>())
             {
                 if (role == null || !role.HasRole) continue;
+                role.ServerSetCarried(null);
                 role.SetServerCaught(false);
                 role.ServerResetStamina();
                 ServerTeleportPlayer(role, SpawnFor(role.Role));
@@ -548,6 +620,9 @@ namespace StrayRat
 
             var mover = player.GetComponent<SRMover>();
             if (mover != null) mover.TeleportLocal(position, Quaternion.Euler(0f, yaw, 0f));
+
+            // 钻进井盖 / 重生都是一次瞬移，闪一下黑比硬切自然。
+            SRHud.Fade(0.32f);
         }
 
         [ClientRpc]
@@ -562,6 +637,44 @@ namespace StrayRat
             {
                 hud.Toast("CHEESE");
             }
+        }
+
+        [ClientRpc]
+        private void CheesePickedClientRpc(ulong ratClientId)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud == null) return;
+
+            NetworkManager manager = NetworkManager.Singleton;
+            bool mine = manager != null && manager.LocalClientId == ratClientId;
+
+            // 猫也要知道「有人叼着奶酪在跑」—— 那是最好的出手时机。
+            hud.Toast(mine ? "CHEESE PICKED UP — TAKE IT TO THE SEWER" : "A RAT HAS THE CHEESE");
+        }
+
+        [ClientRpc]
+        private void CheeseStoredClientRpc(string label, int left)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.Toast("CHEESE STORED  ·  " + left + " LEFT");
+        }
+
+        /// <summary>服务器 → 所有人：谁在店里偷吃了东西。猫也能看到，于是"有人进店了"就成了情报。</summary>
+        public void ShowFoodEaten(string who, int kind)
+        {
+            if (!IsServer) return;
+            FoodEatenClientRpc(who, kind);
+        }
+
+        [ClientRpc]
+        private void FoodEatenClientRpc(string who, int kind)
+        {
+            SRHud hud = SRHud.Instance;
+            if (hud == null) return;
+
+            hud.Toast(kind == SRFood.KindMeat
+                ? who.ToUpperInvariant() + " ATE FROM THE BUTCHER"
+                : who.ToUpperInvariant() + " ATE FROM THE MARKET");
         }
 
         [ClientRpc]

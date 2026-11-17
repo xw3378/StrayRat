@@ -36,6 +36,9 @@ namespace StrayRat
         [Tooltip("幽灵状态移速倍率。")]
         [SerializeField] private float ghostSpeedMultiplier = 1.1f;
 
+        [Tooltip("叼着奶酪时的移速倍率。比平时慢，猫才有机会在去下水道的路上截住这只老鼠。")]
+        [SerializeField] private float carrySpeedMultiplier = 0.82f;
+
         [Tooltip("按住右键转视角的灵敏度（度/像素）。")]
         [SerializeField] private float lookSensitivity = 2.6f;
 
@@ -72,7 +75,11 @@ namespace StrayRat
             {
                 float speed = _role != null && _role.IsCat ? catSpeed : ratSpeed;
                 if (_role != null && _role.Sprinting) speed *= sprintMultiplier;
+                if (_role != null && _role.Carrying) speed *= carrySpeedMultiplier;
                 if (_role != null && _role.Caught) speed *= ghostSpeedMultiplier;
+
+                // 偷吃的那一秒多站住不动：食物给的是耐力，代价是这一秒的机动性。
+                if (_role != null && _role.Eating) speed = 0f;
                 return speed;
             }
         }
