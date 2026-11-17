@@ -95,7 +95,6 @@ namespace StrayRat.EditorTools
             FoodSpots.Clear();
             SlidingDoors.Clear();
             _openShops = 0;
-            _shutShops = 0;
             _signIdx = 0;
 
             BuildStreet(root.transform, m);
@@ -105,7 +104,7 @@ namespace StrayRat.EditorTools
             BuildTrees(root.transform, m, rng);
             BuildProps(root.transform, m, rng);
 
-            Debug.Log($"[SR] 街区已生成（营业中店面 {_openShops}，打烊 {_shutShops}）");
+            Debug.Log($"[SR] 街区已生成（玻璃门面 {_openShops} 间，其中可进入 2 间：超市 / 肉店）");
         }
 
         // ═══════════════════════════════════════════════════════ 材质
@@ -121,7 +120,7 @@ namespace StrayRat.EditorTools
             // 肉店柜台：深胡桃木基座 / 不锈钢台面 / 白色搪瓷托盘垫
             public Material butcherWood, steel, enamel;
             // 入口：玻璃幕墙 / 铝框 / 脚垫 / 价签 / 指示灯
-            public Material shopGlass, shopAlu, shopMat, priceTag, ledGreen, glare;
+            public Material shopGlass, shopAlu, shopMat, priceTag, ledGreen, glare, glareSoft;
             // 生肉：鲜肉（雪花纹）/ 腌肉（火腿香肠）/ 脂肪 / 骨头
             public Material meatRaw, meatCured, meatFat, meatBone;
             public Material signShopMarket, signShopButcher, pool;
@@ -253,7 +252,12 @@ namespace StrayRat.EditorTools
 
                 // 玻璃上的反光条：一张斜向的白色柔光（Unlit/Transparent）。
                 // 没有反射探针的工程里，这是让「透明玻璃」真的看得见唯一便宜的办法。
-                s.glare = MakeGlare("BlockGlassGlare");
+                // 分两档：小格玻璃门用满强度；超市/肉店那种 3 米宽的大玻璃用柔的那张，
+                // 否则同一道斜带被拉到大玻璃上会变成两道很宽的白光，像磨砂。
+                // 注意：Unlit/Transparent 没有 _Color 属性，给材质设颜色是空操作 ——
+                // 要改强度只能换贴图，不能靠 _Color.a。
+                s.glare = MakeGlare("BlockGlassGlare", "glass_glare");
+                s.glareSoft = MakeGlare("BlockGlassGlareSoft", "glass_glare_soft");
 
                 // ── 生肉 ──
                 // 光泽压到 0.30：0.55 的肉在暖点光下会有一块很亮的镜面高光，
@@ -407,10 +411,11 @@ namespace StrayRat.EditorTools
                 mat.EnableKeyword("_ALPHABLEND_ON");
                 mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
                 mat.renderQueue = 3000;
-                // 玻璃本体压得很暗（0.30 的暗青）+ alpha 0.34：
+                // 玻璃本体压得很暗（0.30 的暗青）+ alpha 0.46：
                 // 纯靠 alpha 的「浅色玻璃」在亮白的店面前面等于不存在（白 + 24% 白 = 白）。
-                // 真玻璃之所以读得出来，是因为它压暗了里面、又反射了一道天光 —— 见 glare。
-                mat.SetColor("_Color", new Color(0.055f, 0.085f, 0.095f, 0.34f));
+                // 0.34 那次就是这个问题 —— 街边铺子看着像根本没装玻璃的敞口。
+                // 真玻璃之所以读得出来，一是它压暗了里面，二是它反射了一道天光 —— 见 glare。
+                mat.SetColor("_Color", new Color(0.042f, 0.070f, 0.080f, 0.44f));
                 mat.SetFloat("_Glossiness", 0.94f);
                 mat.SetFloat("_Metallic", 0.02f);
                 mat.mainTexture = null;
@@ -422,7 +427,7 @@ namespace StrayRat.EditorTools
             }
 
             /// <summary>玻璃反光条：Unlit/Transparent 的一张斜向柔光，叠在玻璃前面。</summary>
-            private static Material MakeGlare(string name)
+            private static Material MakeGlare(string name, string tex)
             {
                 string path = GenDir + "/" + name + ".mat";
                 var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -433,8 +438,7 @@ namespace StrayRat.EditorTools
                 }
 
                 mat.shader = Shader.Find("Unlit/Transparent");
-                mat.mainTexture = LoadTex("glass_glare");
-                mat.SetColor("_Color", Color.white);
+                mat.mainTexture = LoadTex(tex);
                 // 排在玻璃（3000）之后画，否则会被玻璃的混合压掉
                 mat.renderQueue = 3050;
                 EditorUtility.SetDirty(mat);
@@ -666,9 +670,10 @@ namespace StrayRat.EditorTools
             Panel(kit, xa, xb, y0, y1, z, outN, 2.4f);
 
             // 一层斜向反光贴在玻璃外面 1.2 公分处（玻璃自己不发光，这层才是「看得见玻璃」的原因）
-            if (m.glare != null)
+            Material gl = m.glareSoft != null ? m.glareSoft : m.glare;
+            if (gl != null)
             {
-                kit.Use(m.glare);
+                kit.Use(gl);
                 float zg = z + outN.z * 0.012f;
                 kit.QuadUv(new Vector3(xa, y0 + 0.04f, zg), new Vector3(xb, y0 + 0.04f, zg),
                            new Vector3(xb, y1 - 0.04f, zg), new Vector3(xa, y1 - 0.04f, zg),
@@ -1876,7 +1881,8 @@ namespace StrayRat.EditorTools
 
             // 店面那一层要做成「真房间」：玻璃后面不能是一块背板，得看得出进深。
             // 所以楼体拆成「楼上实体 + 一层只剩三面墙」，一层的后墙/地面/天花由 ShopShell 补。
-            bool shop = !backRow && rng.NextDouble() < 0.72;
+            // 临街的全部是铺面（统一透明玻璃幕墙）；后巷那一排是住宅，仍是砖墙 + 木门。
+            bool shop = !backRow;
 
             // 楼体往里缩 36 公分：前面那 36 公分留给「立面」，窗户才能是真正的洞而不是贴片。
             const float inset = 0.36f;
@@ -2245,50 +2251,136 @@ namespace StrayRat.EditorTools
 
             int bays = Mathf.Max(2, Mathf.RoundToInt(iw / 1.9f));
             float bayW = iw / bays;
+            // 门放在中间那一格：放在最边上会和邻店的隔墙糊在一起，远看就"没有门"。
+            int doorBay = bays >= 3 ? bays / 2 : (rng.NextDouble() < 0.5 ? 0 : bays - 1);
 
-            // 打烊的铺子挂暗玻璃（能反出天光），营业的让室内自己说话
-            bool open = rng.NextDouble() < 0.74;
-            if (open)
+            // 玻璃后面永远是亮着的店堂：幕墙是透明的，里面要是一块黑的，玻璃就成了一面黑镜子。
+            // （以前是 74% 营业、26% 挂暗玻璃；现在统一成透明幕墙，不再有暗玻璃挡脸的铺子。）
+            _openShops++;
+            ShopInside(kit, m, rng, x0, x1, zFront, zBack, outN, y0, y1);
+
+            // ── 玻璃幕墙 ─────────────────────────────────────────────────
+            // 和超市/肉店的入口用同一套做法（见 GlazeSpan）：透明玻璃 + 斜向反光 + 铝框。
+            // 只有一处不同：这里的门是固定扇 —— 街边铺子只让看、不让进，
+            // 玩家撞在整栋楼那个实心 BoxCollider 上（见 House 末尾），所以不需要自动门。
+            float gz = zFront + outN.z * 0.015f;
+            for (int i = 0; i < bays; i++)
             {
-                _openShops++;
-                ShopInside(kit, m, rng, x0, x1, zFront, zBack, outN, y0, y1);
-            }
-            else
-            {
-                _shutShops++;
-                kit.Use(m.glassDark);
-                Frame(kit, new Vector3(cx, cy, zFront) - outN * 0.12f, right, up,
-                      iw - 0.06f, hh - 0.06f, 1.6f, outN);
+                if (i == doorBay) continue;                 // 这一格留给门扇，单独画
+
+                float gx0 = x0 + bayW * i + 0.025f;
+                float gx1 = x0 + bayW * (i + 1) - 0.025f;
+
+                kit.Use(m.shopGlass);
+                Panel(kit, gx0, gx1, y0 + 0.07f, y1 - 0.07f, gz, outN, 2.4f);
+
+                // 玻璃自己不发光，没有这层反光就只是一块脏色；反光贴玻璃外 1.5 公分。
+                // 每格左右镜像一次：同一张斜带在连续几格里长得一模一样，走近会看出是贴图。
+                if (m.glare != null)
+                {
+                    kit.Use(m.glare);
+                    float zg = zFront + outN.z * 0.032f;
+                    bool flip = (i & 1) == 1;
+                    float u0 = flip ? 1f : 0f, u1 = flip ? 0f : 1f;
+                    kit.QuadUv(new Vector3(gx0, y0 + 0.12f, zg), new Vector3(gx1, y0 + 0.12f, zg),
+                               new Vector3(gx1, y1 - 0.12f, zg), new Vector3(gx0, y1 - 0.12f, zg),
+                               new Vector2(u0, 0f), new Vector2(u1, 0f),
+                               new Vector2(u1, 1f), new Vector2(u0, 1f), outN);
+                }
             }
 
-            // 竖框（落地） + 上亮子横档
-            kit.Use(m.trim);
-            for (int i = 1; i < bays; i++)
+            // 铝框：底槛 / 顶槛 / 竖梃 / 上亮子横档（框比玻璃凸出 4 公分，正面才有一条金属亮边）
+            kit.Use(m.shopAlu);
+            kit.Box(new Vector3(cx, y0 + 0.035f, zFront), AxisSize(right, iw, 0.07f, 0.17f), 1f);
+            kit.Box(new Vector3(cx, y1 - 0.035f, zFront), AxisSize(right, iw, 0.07f, 0.17f), 1f);
+            for (int i = 0; i <= bays; i++)
             {
-                float mx = x0 + bayW * i;
-                kit.Box(new Vector3(mx, cy, zFront) - outN * 0.10f,
-                        AxisSize(right, 0.11f, hh, 0.17f), 1f);
+                float mx = Mathf.Clamp(x0 + bayW * i, x0 + 0.04f, x1 - 0.04f);
+                kit.Box(new Vector3(mx, cy, zFront), AxisSize(right, 0.075f, hh, 0.19f), 1f);
             }
-            kit.Box(new Vector3(cx, y1 - 0.46f, zFront) - outN * 0.10f,
-                    AxisSize(right, iw - 0.12f, 0.08f, 0.17f), 1f);
+            kit.Box(new Vector3(cx, y1 - 0.50f, zFront), AxisSize(right, iw, 0.06f, 0.17f), 1f);
 
-            // 门：落在最左或最右一格里，凹进去 10 公分
-            int doorBay = rng.NextDouble() < 0.5 ? 0 : bays - 1;
+            // ── 玻璃门：凹进去 7 公分，带铝框、下踢脚和一根长拉手 ──────────
+            float doorW = Mathf.Min(1.24f, bayW - 0.32f);
             float doorX = x0 + bayW * (doorBay + 0.5f);
-            float doorW = Mathf.Min(1.15f, bayW - 0.34f);
-            float doorH = 2.12f;
-            kit.Use(m.interior);
-            Frame(kit, new Vector3(doorX, doorH * 0.5f, zFront) - outN * 0.10f, right, up, doorW, doorH, 1f, outN);
-            kit.Use(m.wood);
-            Frame(kit, new Vector3(doorX, doorH * 0.5f, zFront) - outN * 0.07f, right, up,
-                  doorW - 0.06f, doorH - 0.05f, 1.2f, outN);
+            float doorBottom = y0 + 0.02f;
+            float doorH = Mathf.Min(2.16f, hh - 0.08f);
+            float dz = zFront - outN.z * 0.075f;            // 门扇平面（往店里退）
+
+            // 门框：两侧立梃 + 上槛，把这一格从"幕墙"读成"门"。
+            // 用深色阳极氧化铝而不是浅色：白店堂前面一根浅灰框是没有轮廓的，
+            // 深框 + 不锈钢拉手 + 门槛石，才在街上一眼认出"这是门"。
             kit.Use(m.metal);
-            kit.Box(new Vector3(doorX + doorW * 0.34f, 1.02f, zFront) - outN * 0.03f,
-                    AxisSize(right, 0.05f, 0.26f, 0.07f), 1f);
+            kit.Box(new Vector3(doorX - doorW * 0.5f, doorBottom + doorH * 0.5f, zFront + outN.z * 0.045f),
+                    AxisSize(right, 0.055f, doorH + 0.05f, 0.21f), 1f);
+            kit.Box(new Vector3(doorX + doorW * 0.5f, doorBottom + doorH * 0.5f, zFront + outN.z * 0.045f),
+                    AxisSize(right, 0.055f, doorH + 0.05f, 0.21f), 1f);
+            kit.Box(new Vector3(doorX, doorBottom + doorH + 0.035f, zFront + outN.z * 0.045f),
+                    AxisSize(right, doorW + 0.11f, 0.07f, 0.21f), 1f);
+
+            // 门那一格除了门洞都得有玻璃：两侧窄条 + 门上亮子（否则门框旁边是两个透风的洞）
+            float bayX0 = x0 + bayW * doorBay;
+            float bayX1 = bayX0 + bayW;
+            kit.Use(m.shopGlass);
+            Panel(kit, bayX0 + 0.025f, doorX - doorW * 0.5f - 0.02f, y0 + 0.07f, y1 - 0.07f, gz, outN, 2.4f);
+            Panel(kit, doorX + doorW * 0.5f + 0.02f, bayX1 - 0.025f, y0 + 0.07f, y1 - 0.07f, gz, outN, 2.4f);
+            Panel(kit, doorX - doorW * 0.5f - 0.02f, doorX + doorW * 0.5f + 0.02f,
+                  doorBottom + doorH + 0.07f, y1 - 0.07f, gz, outN, 2.4f);
+
+            // 门扇玻璃
+            kit.Use(m.shopGlass);
+            Panel(kit, doorX - doorW * 0.5f + 0.05f, doorX + doorW * 0.5f - 0.05f,
+                  doorBottom + 0.16f, doorBottom + doorH - 0.05f, dz, outN, 2.4f);
+            if (m.glare != null)
+            {
+                kit.Use(m.glare);
+                float zg = dz + outN.z * 0.008f;
+                kit.QuadUv(new Vector3(doorX - doorW * 0.5f + 0.06f, doorBottom + 0.18f, zg),
+                           new Vector3(doorX + doorW * 0.5f - 0.06f, doorBottom + 0.18f, zg),
+                           new Vector3(doorX + doorW * 0.5f - 0.06f, doorBottom + doorH - 0.07f, zg),
+                           new Vector3(doorX - doorW * 0.5f + 0.06f, doorBottom + doorH - 0.07f, zg),
+                           new Vector2(0f, 0f), new Vector2(1f, 0f),
+                           new Vector2(1f, 1f), new Vector2(0f, 1f), outN);
+            }
+
+            // 门扇四边窄框 + 底部踢脚（真玻璃门都有一块 15 公分的下框，扫地拖地都靠它）
+            kit.Use(m.metal);
+            kit.Box(new Vector3(doorX - doorW * 0.5f + 0.025f, doorBottom + doorH * 0.5f, dz),
+                    AxisSize(right, 0.05f, doorH, 0.05f), 1f);
+            kit.Box(new Vector3(doorX + doorW * 0.5f - 0.025f, doorBottom + doorH * 0.5f, dz),
+                    AxisSize(right, 0.05f, doorH, 0.05f), 1f);
+            kit.Box(new Vector3(doorX, doorBottom + doorH - 0.03f, dz),
+                    AxisSize(right, doorW - 0.04f, 0.06f, 0.05f), 1f);
+            kit.Box(new Vector3(doorX, doorBottom + 0.08f, dz),
+                    AxisSize(right, doorW - 0.04f, 0.16f, 0.05f), 1f);
+
+            // 横向推杆（横在 1.05 米高）+ 一小块告示牌。
+            // 竖拉手在这套光照下只剩一根 1.7 公分的细亮线，远看等于没有；
+            // 横向推杆是一整条不锈钢亮带，正好压在玻璃的暗底上，门的位置一眼就定住了。
+            kit.Use(m.steel);
+            float barY = doorBottom + 1.04f;
+            float barW = doorW * 0.62f;
+            kit.Box(new Vector3(doorX, barY, dz + outN.z * 0.058f),
+                    AxisSize(right, barW, 0.036f, 0.036f), 0.20f);
+            kit.Box(new Vector3(doorX - barW * 0.42f, barY, dz + outN.z * 0.030f),
+                    AxisSize(right, 0.036f, 0.036f, 0.070f), 0.20f);
+            kit.Box(new Vector3(doorX + barW * 0.42f, barY, dz + outN.z * 0.030f),
+                    AxisSize(right, 0.036f, 0.036f, 0.070f), 0.20f);
+
+            // 门上的告示牌：营业时间/推拉提示，白纸牌贴在玻璃内侧 1.45 米高
+            kit.Use(m.priceTag);
+            kit.Plate(new Vector3(doorX + doorW * 0.22f, doorBottom + 1.46f, dz + outN.z * 0.025f),
+                      new Vector3(0.13f, 0.09f, 0.006f), 0.10f, outN);
+
+            // 门槛石 + 门外脚垫：进门第一眼的地面分界线
             kit.Use(m.granite);
-            kit.Box(new Vector3(doorX, 0.02f, zFront) + outN * 0.22f,
-                    AxisSize(right, doorW + 0.24f, 0.10f, 0.46f), 1.5f);
-            _ = cx; _ = iw;
+            kit.Box(new Vector3(doorX, 0.03f, zFront + outN.z * 0.20f),
+                    AxisSize(right, doorW + 0.30f, 0.06f, 0.42f), 1.5f);
+            kit.Use(m.shopMat);
+            kit.Box(new Vector3(doorX, CurbHeight + 0.007f, zFront + outN.z * 0.72f),
+                    AxisSize(right, doorW - 0.18f, 0.014f, 0.66f), 0.42f);
+
+            _ = iw;
 
             // 招牌：架在洞口上沿之上，别压在玻璃上
             float signH = 0.62f;
@@ -2406,6 +2498,39 @@ namespace StrayRat.EditorTools
             kit.Box(new Vector3(counterX, 0.50f, counterZ), new Vector3(2.0f, 1.00f, 0.62f), 1.2f);
             kit.Use(m.trim);
             kit.Box(new Vector3(counterX, 1.02f, counterZ), new Vector3(2.06f, 0.05f, 0.68f), 1f);
+
+            // 橱窗展台：紧贴玻璃的一排低台。
+            // 没有它，透明玻璃后面只剩一间空白的白墙房间，远看就是"没装修的毛坯"。
+            // 中间留出 1.8 米 —— 门就开在中间那一格，展台不能怼在门口。
+            float displayZ = zFront - outN.z * 0.78f;
+            for (int side = 0; side < 2; side++)
+            {
+                float ax0 = side == 0 ? x0 + 0.45f : x0 + w * 0.5f + 0.90f;
+                float ax1 = side == 0 ? x0 + w * 0.5f - 0.90f : x1 - 0.45f;
+                if (ax1 - ax0 < 0.75f) continue;
+
+                kit.Use(m.shopPanel);
+                kit.Box(new Vector3((ax0 + ax1) * 0.5f, 0.46f, displayZ),
+                        new Vector3(ax1 - ax0, 0.92f, 0.60f), 1.3f);
+                kit.Use(m.trim);
+                kit.Box(new Vector3((ax0 + ax1) * 0.5f, 0.94f, displayZ),
+                        new Vector3(ax1 - ax0 + 0.06f, 0.05f, 0.66f), 1f);
+
+                // 台面上一排样品（沿用货架那套纯色，别把包装贴图糊到 12 厘米的盒子上）
+                int n = Mathf.Clamp(Mathf.RoundToInt((ax1 - ax0) / 0.42f), 1, 6);
+                for (int g = 0; g < n; g++)
+                {
+                    float gx = Mathf.Lerp(ax0 + 0.16f, ax1 - 0.16f, n == 1 ? 0.5f : g / (float)(n - 1));
+                    float gh = 0.16f + (float)rng.NextDouble() * 0.16f;
+                    // 橱窗里摆的是"商品"，用包装色板；纯色板那几个灰盒子远看像一排水泥墩
+                    Material pm = m.product != null && m.product.Length > 0
+                        ? m.product[rng.Next(m.product.Length)]
+                        : goods[rng.Next(goods.Length)];
+                    kit.Use(pm);
+                    kit.Box(new Vector3(gx, 0.965f + gh * 0.5f, displayZ + ((float)rng.NextDouble() - 0.5f) * 0.16f),
+                            new Vector3(0.15f + (float)rng.NextDouble() * 0.09f, gh, 0.20f), 1f);
+                }
+            }
         }
 
         /// <summary>住宅一层：入户门 + 台阶 + 两扇窗（都是真洞口）。</summary>
@@ -2680,7 +2805,7 @@ namespace StrayRat.EditorTools
         // 所以路灯和树生成时把位置记下来，摆小件之前先查一遍。
         private static readonly List<Vector3> _lampSpots = new List<Vector3>();
         private static readonly List<Vector3> _treeSpots = new List<Vector3>();
-        private static int _openShops, _shutShops, _signIdx;
+        private static int _openShops, _signIdx;
 
         private static void AddPropCollider(Transform parent, string name, Vector3 center, Vector3 size)
         {

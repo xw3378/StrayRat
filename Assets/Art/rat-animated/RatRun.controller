@@ -1,6 +1,6 @@
 %YAML 1.1
 %TAG !u! tag:yousandi.cn,2023:
---- !u!1102 &-2624483487603655728
+--- !u!1102 &-8412841259210764560
 AnimatorState:
   serializedVersion: 7
   m_ObjectHideFlags: 1
@@ -60,7 +60,7 @@ AnimatorStateMachine:
   m_Name: Base Layer
   m_ChildStates:
   - serializedVersion: 1
-    m_State: {fileID: -2624483487603655728}
+    m_State: {fileID: -8412841259210764560}
     m_Position: {x: 200, y: 0, z: 0}
   m_ChildStateMachines: []
   m_AnyStateTransitions: []
@@ -71,4 +71,4 @@ AnimatorStateMachine:
   m_EntryPosition: {x: 50, y: 120, z: 0}
   m_ExitPosition: {x: 800, y: 120, z: 0}
   m_ParentStateMachinePosition: {x: 800, y: 20, z: 0}
-  m_DefaultState: {fileID: -2624483487603655728}
+  m_DefaultState: {fileID: -8412841259210764560}

@@ -24,8 +24,8 @@ namespace StrayRat
         public const int StateStored = 2;
 
         [Header("Stray Rat")]
-        [Tooltip("上下浮动幅度（米）。只影响本机表现，不参与判定。")]
-        [SerializeField] private float bobHeight = 0.06f;
+        [Tooltip("上下浮动幅度（米）。默认 0 = 老老实实放在地上；大于 0 时只会往上浮，不会陷进地面。")]
+        [SerializeField] private float bobHeight = 0f;
 
         [Tooltip("自转速度（度/秒）。")]
         [SerializeField] private float spinDegreesPerSecond = 55f;
@@ -147,12 +147,15 @@ namespace StrayRat
         {
             if (_state.Value != StateGround) return;
 
-            // 纯本地表现：转一点、浮一点，暗街区里才看得见。
+            // 纯本地表现：自转一点，暗街区里才看得见。
+            // 根节点的 y 就是奶酪的**底面**，所以这里只转不动 —— 一旦上下浮，它就不再「放在地上」。
             transform.Rotate(Vector3.up, spinDegreesPerSecond * Time.deltaTime, Space.World);
 
             if (bobHeight <= 0f) return;
+            // 万一有人把 bobHeight 调大：用 |sin| 让它只在基线**之上**起伏，
+            // 取到 0 时正好落回地面 —— 否则半个周期会沉进石板里。
             Vector3 p = transform.localPosition;
-            p.y = _baseY + Mathf.Sin(Time.time * 2.2f + _phase) * bobHeight;
+            p.y = _baseY + Mathf.Abs(Mathf.Sin(Time.time * 2.2f + _phase)) * bobHeight;
             transform.localPosition = p;
         }
     }

@@ -61,13 +61,15 @@ namespace StrayRat.EditorTools
                  new Vector3(19f, 1.5f, 9f), 72f);
             // 后巷：储物间的门、垃圾箱、背立面
             Shot("08_alley", new Vector3(40f, SRBuild.RatEyeHeight, -21f), new Vector3(14f, 0.6f, -23f), 72f);
-            // 奶酪近景：看它是不是平躺的、有多大。机位同样是鼠眼高。
-            Shot("10_cheese", new Vector3(9.6f, SRBlock.CurbHeight + SRBuild.RatEyeHeight, -5.0f),
-                 new Vector3(12f, 0.22f, -6.4f), 72f);
+            // 奶酪近景：看它是不是平躺的、有没有贴地、有多大。机位同样是鼠眼高。
+            // （原来的机位正对着一棵行道树的树干，整张图被树占满，奶酪在画外 —— 换到侧后方斜看。）
+            Shot("10_cheese", new Vector3(13.15f, SRBlock.CurbHeight + SRBuild.RatEyeHeight, -6.75f),
+                 new Vector3(12f, 0.19f, -5.4f), 62f);
             // 街道尽头的灭点：远景天际线有没有把「空天」填住
             Shot("12_horizon", new Vector3(96f, 1.9f, -1.2f), new Vector3(220f, 9f, 4f), 72f);
 
             ShotShops();
+            ShotCheese();
 
             // 两位主角的实际尺寸：老鼠 30 公分、猫 42 公分，站在人行道上做参照
             ShotCharacters();
@@ -150,6 +152,37 @@ namespace StrayRat.EditorTools
             Shot("24_butcher_street", new Vector3(bx, eye, 1.6f), new Vector3(bx, 1.35f, 6.6f), 72f);
             Shot("25_butcher_in", new Vector3(bx, 1.35f, 8.1f), new Vector3(bx, 1.15f, 14.6f), 72f);
             Shot("26_butcher_counter", new Vector3(bx - 1.7f, 0.85f, 9.6f), new Vector3(bx + 1.3f, 1.00f, 10.8f), 62f);
+
+            // 普通街边铺面：整条街底层都该是透明玻璃门，但只有超市和肉店能进去。
+            // 这几张就是判据 —— 玻璃后面看得见货架，门上有把手和门槛石，撞上去却进不了。
+            Shot("30_shops_row", new Vector3(2.5f, eye, 2.2f), new Vector3(14f, 1.45f, 9f), 74f);
+            Shot("31_shops_close", new Vector3(6.5f, eye, 2.3f), new Vector3(6.5f, 1.55f, 9f), 48f);
+            Shot("32_shops_south", new Vector3(47f, eye + 0.15f, 0.6f), new Vector3(26f, 1.55f, 7.4f), 66f);
+        }
+
+        /// <summary>
+        /// 奶酪落位：一只老鼠走过来看到的近景 + 一张贴着地面斜拍的放大图。
+        /// 第二张是关键 —— 只有把镜头压到地面高度，「浮在半空」和「啃进石板」才会露出差别。
+        /// </summary>
+        private static void ShotCheese()
+        {
+            var cheese = GameObject.Find("Cheese_1");
+            if (cheese == null)
+            {
+                Debug.LogWarning("[SR] 场景里没有 Cheese_1，跳过奶酪近景");
+                return;
+            }
+
+            Vector3 c = cheese.transform.position;
+
+            // 鼠眼高度、从街心走过来看
+            Shot("33_cheese_near", c + new Vector3(0.95f, 0.24f, -1.25f), c + new Vector3(0f, 0.02f, 0f), 62f);
+
+            // 贴地斜拍：镜头只比奶酪底高 12 公分，影子 / 缝隙一眼就看出来
+            Shot("34_cheese_ground", c + new Vector3(0.62f, 0.12f, -0.72f), c + new Vector3(0f, 0.04f, 0f), 55f);
+
+            // 俯视：看底面贴不贴地
+            Shot("35_cheese_top", c + new Vector3(0.35f, 0.62f, -0.42f), c + new Vector3(0f, 0.05f, 0f), 50f);
         }
 
         /// <summary>
@@ -190,6 +223,51 @@ namespace StrayRat.EditorTools
             {
                 Debug.Log("[PROBE] hit " + h.collider.name + " @ " + h.distance.ToString("F2")
                           + " point=" + h.point.ToString("F2"));
+            }
+            EditorApplication.Exit(0);
+        }
+
+        /// <summary>
+        /// 诊断：每块奶酪的「根节点高度 / 视觉包围盒底面 / 脚下地面高度」三个数一起打出来。
+        /// 「奶酪看着像埋进地里」在图上分不清是根节点太低、还是模型轴心没对齐，
+        /// 只有把这三个数并排放，才知道该修哪一个。
+        /// </summary>
+        [MenuItem("Stray Rat/Probe Cheese (batch)", false, 22)]
+        public static void ProbeCheese()
+        {
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            var cheeses = Object.FindObjectsOfType<SRCheese>();
+            Debug.Log("[PROBE] 奶酪 " + cheeses.Length + " 块");
+            foreach (var c in cheeses)
+            {
+                Physics.SyncTransforms();
+                Vector3 root = c.transform.position;
+
+                float minY = float.MaxValue, maxY = float.MinValue;
+                foreach (Renderer r in c.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null || !r.enabled) continue;
+                    minY = Mathf.Min(minY, r.bounds.min.y);
+                    maxY = Mathf.Max(maxY, r.bounds.max.y);
+                }
+
+                float ground = float.NaN;
+                float best = float.NegativeInfinity;
+                foreach (RaycastHit h in Physics.RaycastAll(root + Vector3.up * 0.6f, Vector3.down, 3f))
+                {
+                    if (h.normal.y < 0.7f) continue;
+                    // 跳过奶酪自己身上的碰撞体，否则量到的是它自己的顶面
+                    if (h.collider.transform.IsChildOf(c.transform)) continue;
+                    // 和 SnapToSurface 一致：取脚下最高的那个水平面（人行道 vs 车行道会同时命中）
+                    if (h.point.y > best) { best = h.point.y; ground = h.point.y; }
+                }
+
+                Debug.Log("[PROBE] " + c.name
+                          + " rootY=" + root.y.ToString("F3")
+                          + " visualMinY=" + minY.ToString("F3")
+                          + " visualMaxY=" + maxY.ToString("F3")
+                          + " groundY=" + ground.ToString("F3")
+                          + " bottomGap=" + (minY - ground).ToString("F3"));
             }
             EditorApplication.Exit(0);
         }

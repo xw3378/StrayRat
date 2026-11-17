@@ -75,8 +75,12 @@ namespace StrayRat.EditorTools
         /// <summary>关闭状态的微光（发光色）。只有「关」的时候亮，见 SRLeverGlow。</summary>
         private static readonly Color LeverOffGlow = new Color(1.00f, 0.48f, 0.06f);
 
-        /// <summary>奶酪根节点离地面的高度（米）。浮动 ±6 公分时也不会啃进人行道。</summary>
-        private const float CheeseLift = 0.14f;
+        /// <summary>
+        /// 奶酪根节点离地面的高度（米）。根节点 = 奶酪的**底面**，所以这里只留 3 毫米：
+        /// 贴地能透一点光，又不至于陷进石板。以前是 0.14（再叠 0.05 的对齐余量 = 浮空 19 公分），
+        /// 从老鼠的 24 公分眼高看过去，那是一块悬在半空的黄板子。
+        /// </summary>
+        private const float CheeseLift = 0.003f;
 
         /// <summary>出生点离地面的高度（米）。</summary>
         private const float SpawnLift = 0.05f;
@@ -1823,9 +1827,11 @@ namespace StrayRat.EditorTools
             Part(leaf.transform, "Glass", Vector3.zero,
                  new Vector3(w - 0.055f, h - 0.055f, 0.012f), set.shopGlass);
             // 玻璃上的斜向反光（和固定幕墙同一张图）：不然两扇透明门就是两根空框
-            if (set.glare != null)
+            // 两扇门合起来 3 米宽、2.6 米高，用满强度会变成两道很宽的白光 —— 和 GlazeSpan 一样走柔的那档。
+            Material doorGlare = set.glareSoft != null ? set.glareSoft : set.glare;
+            if (doorGlare != null)
                 Part(leaf.transform, "Glare", new Vector3(0f, 0f, -0.008f),
-                     new Vector3(w - 0.075f, h - 0.075f, 0.002f), set.glare);
+                     new Vector3(w - 0.075f, h - 0.075f, 0.002f), doorGlare);
             // 四边铝框
             // 上下横框 5 公分；外侧竖框 4.5 公分；**对开那一侧只做 2.4 公分**。
             // 原来四边都是 5 公分，两扇合上时中间就是一根 10 公分的灰柱子 —— 关着门看像门被堵住了。
@@ -1999,8 +2005,43 @@ namespace StrayRat.EditorTools
             EditorUtility.SetDirty(mat);
         }
 
+        /// <summary>
+        /// 「接触阴影」用的材质：一张径向渐变的黑色柔片，Unlit + 透明。
+        ///
+        /// 为什么需要它：奶酪是贴地的（底面离地 3 毫米），但这一关的光照是傍晚低角度，
+        /// 点光又不投影 —— 没有影子，一块靠在地上的黄板子在巷子里照样读成「飘着」。
+        /// 一张贴地的柔片比开实时点光阴影便宜得多，也不会在低分辨率下糊成一圈锯齿。
+        /// 注意：Unlit/Transparent 没有 _Color，浓度只能靠贴图本身的 alpha（见 cheese_shadow.png）。
+        /// </summary>
+        private static Material CheeseShadowMat()
+        {
+            const string texPath = "Assets/Art/Block/Tex/cheese_shadow.png";
+            string path = MatRoot + "/CheeseShadow.mat";
+
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(Shader.Find("Unlit/Transparent"));
+                AssetDatabase.CreateAsset(mat, path);
+            }
+
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+            if (tex == null)
+            {
+                AssetDatabase.ImportAsset(texPath, ImportAssetOptions.ForceSynchronousImport);
+                tex = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+            }
+            if (tex != null) mat.mainTexture = tex;
+
+            // 地面是 2000 档的不透明几何：排在它之后画，否则整片柔光会被地面盖掉
+            mat.renderQueue = 3005;
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
         private static void BuildCheeses(Material cheeseMat, Material spill)
         {
+            Material shadowMat = CheeseShadowMat();
             // 所有奶酪点 + 它们在哪些局上场（levelMask）。每关的数量必须和 SRLevels 表一致：
             //   街区 1 = 2 块、街区 2 = 3 块、街区 3 = 4 块；冰箱 1/2/3 = 2/3/4 块；联机 = 前 3 块。
             Vector3 f = FridgeOrigin;
@@ -2033,6 +2074,9 @@ namespace StrayRat.EditorTools
                 cheese.AddComponent<NetworkObject>();
                 var cheeseComp = cheese.AddComponent<SRCheese>();
                 SetInt(cheeseComp, "levelMask", spot.mask);
+                // 上下浮动关掉：奶酪要「放在地上」。醒目程度靠自转 + 头顶那盏点光，
+                // 不靠浮空 —— 浮起来的奶酪在鼠眼里就是一块飘着的黄板子。
+                SetFloat(cheeseComp, "bobHeight", 0f);
 
                 GameObject visual = SpawnModelChild(CheeseModelPath, cheese.transform);
                 if (visual != null)
@@ -2045,10 +2089,22 @@ namespace StrayRat.EditorTools
                     FitToHeight(visual, 0.11f);
                     ApplyMaterial(visual, cheeseMat);
 
-                    // 模型的轴心不一定在脚底，缩完之后按包围盒把底面压到奶酪位置，
-                    // 再抬起 5 公分：楔形奶酪的底不是完整平面，紧贴地面时斜边会啃进石板里。
+                    // 模型的轴心不一定在脚底，缩完之后按包围盒把**底面**压到奶酪根节点上。
+                    // 根节点已经抬了 CheeseLift（3 毫米），这里再额外加任何余量都会变成浮空 ——
+                    // 之前这里写的 +0.05 就是「奶酪悬在石板上面」的直接原因。
                     Bounds b = WorldBounds(visual);
-                    visual.transform.position += Vector3.up * (cheese.transform.position.y - b.min.y + 0.05f);
+                    visual.transform.position += Vector3.up * (cheese.transform.position.y - b.min.y);
+
+                    // 贴地的一片接触阴影：让「放在地上」这件事在画面上成立。
+                    // 必须加在底面对齐之后 —— 它也会被 WorldBounds 收进去，先加会把对齐算错。
+                    var shadow = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                    shadow.name = "ContactShadow";
+                    shadow.transform.SetParent(cheese.transform, false);
+                    shadow.transform.localPosition = new Vector3(0f, 0.004f, 0f);
+                    shadow.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    shadow.transform.localScale = new Vector3(0.34f, 0.26f, 1f);
+                    UnityEngine.Object.DestroyImmediate(shadow.GetComponent<Collider>());
+                    shadow.GetComponent<Renderer>().sharedMaterial = shadowMat;
                 }
                 else
                 {

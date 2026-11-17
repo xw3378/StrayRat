@@ -138,7 +138,8 @@ namespace StrayRat
             {
                 SRCheese dropped = _serverCarried;
                 _serverCarried = null;
-                dropped.SetServerDropped(transform.position);
+                // 奶酪根节点就是它的底面：抬 1 公分就够了，抬多了会悬在半空。
+                dropped.SetServerDropped(transform.position + Vector3.up * 0.01f);
             }
         }
 

@@ -313,7 +313,8 @@ namespace StrayRat
             {
                 SRCheese dropped = rat.ServerCarried;
                 rat.ServerSetCarried(null);
-                if (dropped != null) dropped.SetServerDropped(rat.transform.position + Vector3.up * 0.05f);
+                // 奶酪根节点就是它的底面，所以只抬 1 公分（防和石板 z-fighting），不要抬到半空。
+                if (dropped != null) dropped.SetServerDropped(rat.transform.position + Vector3.up * 0.01f);
             }
 
             rat.SetServerCaught(true);
