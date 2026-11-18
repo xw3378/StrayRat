@@ -1,6 +1,7 @@
-// @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂 → 重生」、鬼魂聊天与报点、判定胜负并自动重开。
+// @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、判定胜负并自动重开。
 // @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector
-// @tune GhostSeconds:float:3-40:被抓后当鬼魂的时间（秒），同时也是猫「双杀」的时间窗
+// @tune RespawnGhosts:bool::鬼魂会不会重生（默认 false：被抓后一直是鬼魂直到回合结束）
+// @tune GhostSeconds:float:3-40:只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒）
 // @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
 // @tune HostPlaysCat:bool::房主是否当猫（默认 false，房主是 Rat A，方便单人先跑通）
 
@@ -34,7 +35,10 @@ namespace StrayRat
         public const int WinnerCat = 2;
 
         [Header("Stray Rat")]
-        [Tooltip("被抓后当鬼魂的时间（秒）。也是猫「双杀」必须抓住的时间窗。")]
+        [Tooltip("鬼魂会不会重生。关掉（默认）= 被抓的老鼠一直是鬼魂，直到这一回合结束。")]
+        [SerializeField] private bool respawnGhosts = false;
+
+        [Tooltip("只在 respawnGhosts 打开时有用：当鬼魂多少秒后重生。")]
         [SerializeField] private float ghostSeconds = 12f;
 
         [Tooltip("回合结束后多久自动重开（秒）。")]
@@ -318,15 +322,17 @@ namespace StrayRat
             }
 
             rat.SetServerCaught(true);
-            RatCaughtClientRpc(rat.transform.position, rat.OwnerClientId, catClientId, ghostSeconds);
-            Debug.Log("[SR] 抓住 " + rat.RoleLabel + " by cat → 鬼魂 " + ghostSeconds + "s");
+            // ghostFor = 0 告诉 HUD「不会回来了」。
+            RatCaughtClientRpc(rat.transform.position, rat.OwnerClientId, catClientId, respawnGhosts ? ghostSeconds : 0f);
+            Debug.Log("[SR] 抓住 " + rat.RoleLabel + " by cat → 鬼魂" + (respawnGhosts ? " " + ghostSeconds + "s" : "（本回合不再重生）"));
 
             if (_ghostTimers.TryGetValue(rat.OwnerClientId, out Coroutine running) && running != null)
             {
                 StopCoroutine(running);
             }
 
-            _ghostTimers[rat.OwnerClientId] = StartCoroutine(GhostThenRespawn(rat));
+            // 默认不重生：鬼魂一直留到回合结束（ServerRestart 会把所有人恢复成活老鼠）。
+            if (respawnGhosts) _ghostTimers[rat.OwnerClientId] = StartCoroutine(GhostThenRespawn(rat));
 
             // 两只同时是鬼魂 = 猫把两只都抓住了。
             if (AllRatsGhost()) ServerEnd(WinnerCat);

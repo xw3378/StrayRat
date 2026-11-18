@@ -144,7 +144,7 @@ namespace StrayRat
 
             if (mine)
             {
-                _ghostEndsAt = Time.time + ghostFor;
+                _ghostEndsAt = ghostFor > 0f ? Time.time + ghostFor : 0f;
                 _chatOpen = false;
                 _chatText = string.Empty;
                 Toast("YOU ARE DEAD");
@@ -478,6 +478,10 @@ namespace StrayRat
             SRRole me = LocalRole();
             NetworkManager manager = NetworkManager.Singleton;
 
+            // 自己变成鬼魂：第一人称看不到自己的身体，所以整个画面蒙一层很淡的白雾，
+            // 四周再压一圈稍浓的白边。先画它，其余界面文字都盖在上面。
+            DrawGhostHaze(me, w, h, k);
+
             RefreshWorldCache();
 
             int tiny = Mathf.RoundToInt(20f * k);
@@ -664,8 +668,8 @@ namespace StrayRat
                 ? "MARKED AND SENT TO THE LIVING RAT"
                 : _markFrom.ToUpperInvariant() + " MARKS A CHEESE";
 
-            Text(w * 0.5f, h * 0.115f, head, Mathf.RoundToInt(22f * k), GhostTint);
-            Text(w * 0.5f, h * 0.145f, Mathf.RoundToInt(distance) + " M  " + Compass(degrees), Mathf.RoundToInt(40f * k), Accent);
+            Text(w * 0.5f, h * 0.150f, head, Mathf.RoundToInt(22f * k), GhostTint);
+            Text(w * 0.5f, h * 0.180f, Mathf.RoundToInt(distance) + " M  " + Compass(degrees), Mathf.RoundToInt(40f * k), Accent);
         }
 
         private static string Compass(float degrees)
@@ -675,11 +679,38 @@ namespace StrayRat
             return names[index];
         }
 
+        private void DrawGhostHaze(SRRole me, float w, float h, float k)
+        {
+            if (me == null || !me.IsGhost) return;
+
+            GUI.color = new Color(0.92f, 0.96f, 1f, 0.16f);
+            GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
+
+            // 一圈渐淡的白边：每一层往里收一点、更透明一点。
+            const int layers = 6;
+            float band = Mathf.Min(w, h) * 0.035f;
+            for (int i = 0; i < layers; i++)
+            {
+                float a = 0.10f * (1f - i / (float)layers);
+                float inset = band * i;
+                GUI.color = new Color(0.95f, 0.97f, 1f, a);
+                GUI.DrawTexture(new Rect(inset, inset, w - inset * 2f, band), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(inset, h - inset - band, w - inset * 2f, band), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(inset, inset + band, band, h - inset * 2f - band * 2f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(w - inset - band, inset + band, band, h - inset * 2f - band * 2f), Texture2D.whiteTexture);
+            }
+
+            GUI.color = Color.white;
+        }
+
         private void DrawGhostBanner(SRRole me, float w, float h, float k)
         {
             if (me == null || !me.Caught) return;
 
             float left = _ghostEndsAt > 0f ? Mathf.Max(0f, _ghostEndsAt - Time.time) : 0f;
+            string tail = _ghostEndsAt > 0f
+                ? "BACK IN " + left.ToString("F0") + "s"
+                : "NO RESPAWN THIS ROUND";
 
             var rect = new Rect(0f, h * 0.30f, w, 86f * k);
             GUI.color = new Color(0f, 0f, 0f, 0.55f);
@@ -688,7 +719,7 @@ namespace StrayRat
 
             Text(w * 0.5f, rect.y + 10f * k, "YOU ARE A GHOST", Mathf.RoundToInt(36f * k), GhostTint);
             Text(w * 0.5f, rect.y + 52f * k,
-                "T TO TALK  ·  Q TO MARK CHEESE  ·  BACK IN " + left.ToString("F0") + "s",
+                "T TO TALK  ·  Q TO MARK CHEESE  ·  " + tail,
                 Mathf.RoundToInt(22f * k), InkDim);
         }
 
@@ -998,7 +1029,8 @@ namespace StrayRat
 
             float cw = Mathf.Min(w * 0.62f, 980f * k);
             float ch = 92f * k;
-            var rect = new Rect((w - cw) * 0.5f, h * 0.700f, cw, ch);
+            // NEXT 面板放在屏幕顶部正中，避开左上状态栏和右上的老鼠状态。
+            var rect = new Rect((w - cw) * 0.5f, h * 0.035f, cw, ch);
             float pad = 20f * k;
 
             GUI.color = new Color(0.04f, 0.04f, 0.035f, 0.58f);

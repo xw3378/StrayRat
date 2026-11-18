@@ -8,15 +8,40 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRCat | CatchCooldown | float | 0.3-5 | — | 两次抓取之间的冷却（秒） |
 | SRCat | PingSeconds | float | 0.3-3 | — | 脚步声圆环停留时间（秒） |
 | SRCat | PingMaxRadius | float | 0.5-4 | — | 圆环最大半径（米），越大越像「很远都听得见」 |
+| SRCatAnim | ReferenceSpeed | float | 0.5-6 | — | 步频按 1 倍速对应的移动速度（米/秒） |
+| SRCatAnim | MaxPlaybackRate | float | 0.5-4 | — | 步频最快几倍 |
+| SRCatAnim | StopSpeed | float | 0-0.5 | — | 低于这个速度算站住（米/秒） |
+| SRCatAnim | StrideDegrees | float | 5-45 | — | 单腿前后摆动的最大角度（度） |
+| SRCatBot | Speed | float | 0.3-3 | — | 巡逻步速（米/秒） |
+| SRCatBot | ChaseSpeed | float | 1-5 | — | 追击速度（米/秒），低于老鼠冲刺 3.9 |
+| SRCatBot | SightDist | float | 3-25 | — | 视野距离（米） |
+| SRCatBot | SightDot | float | -1-1 | — | 视野锥宽度（与朝向夹角余弦下限；0.35 ≈ 140° 总视角） |
+| SRCatBot | SightClose | float | 0-6 | — | 这个距离以内不看朝向也能察觉（米） |
+| SRCatBot | CatchDist | float | 0.3-3 | — | 多近算抓住（米） |
+| SRCatBot | LoseSeconds | float | 0.5-10 | — | 看不见多久就放弃追击（秒） |
 | SRCheese | BobHeight | float | 0-0.5 | — | 上下浮动幅度（米），纯本地表现 |
 | SRCheese | SpinDegreesPerSecond | float | 0-180 | — | 自转速度（度/秒），让奶酪在暗处更显眼 |
-| SRGame | GhostSeconds | float | 3-40 | — | 被抓后当鬼魂的时间（秒），同时也是猫「双杀」的时间窗 |
+| SRCheeseStash | StoreRadius | float | 1-4 | — | 老鼠站在多近能把奶酪放下（米） |
+| SRFridge | OpenAngle | float | 30-150 | — | 门开到多少度 |
+| SRFridge | SwingSeconds | float | 0.1-2 | — | 开 / 关门要多久（秒） |
+| SRFridge | LightIntensity | float | 0-20 | — | 门开着时门外那盏灯的亮度 |
+| SRGame | GhostSeconds | float | 3-40 | — | 只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒） |
 | SRGame | RestartSeconds | float | 2-30 | — | 回合结束后多久自动重开（秒） |
 | SRHud | UiScale | float | 0.6-2 | — | 整体界面缩放（1 为 1080p 基准） |
 | SRHud | ToastSeconds | float | 1-6 | — | 提示条停留时间（秒） |
+| SRLevels | StartHp | int | 10-200 | 50 | 每关开局的血量 |
+| SRLevels | Damage | int | 1-50 | 10 | 被抓 / 被门光照到扣多少血 |
+| SRLevels | InvulnSeconds | float | 0-10 | 3 | 被抓后回起点的无敌秒数 |
+| SRLevels | DoorWarnSeconds | float | 1-6 | 3 | 冰箱门开之前的预警秒数 |
+| SRManhole | Radius | float | 0.6-3 | — | 站在多近算够得着（米） |
+| SRMouseHole | EnterRadius | float | 0.2-2 | — | 老鼠离洞口多近算「钻进去」（米） |
 | SRMover | RatSpeed | float | 2-8 | — | 老鼠移速（米/秒） |
 | SRMover | CatSpeed | float | 2-9 | — | 猫移速（米/秒），略高于老鼠才有追逐压力 |
-| SRMover | SprintMultiplier | float | 1-2.5 | — | 冲刺倍率，乘在基础移速上 |
+| SRMover | SprintMultiplier | float | 1-2.5 | — | 猫的冲刺倍率，乘在猫的基础移速上 |
+| SRMover | RatSprintVsCat | float | 0.8-2 | — | 老鼠冲刺速度 = 猫冲刺速度 × 这个倍数（1.3 = 快 30%） |
+| SRMover | RatAcceleration | float | 4-60 | — | 老鼠加速度（米/秒²），越大起步、急停、急转越利落 |
+| SRMover | CatAcceleration | float | 4-60 | — | 猫加速度（米/秒²），比老鼠小，急转时会被甩开 |
+| SRMover | CatTurnMultiplier | float | 0.3-1 | — | 猫转视角的速度倍率（老鼠为 1），越小猫转身越慢 |
 | SRMover | GhostSpeedMultiplier | float | 0.5-2 | — | 被抓住后幽灵状态的移速倍率 |
 | SRMover | LookSensitivity | float | 0.5-6 | — | 按住右键时的转视角灵敏度（度/像素） |
 | SRMover | Gravity | float | -40--5 | — | 重力加速度（米/秒²） |
@@ -26,6 +51,19 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRRat | SoundHearRange | float | 5-40 | — | 猫能听见的范围（米），超出服务器不转发 |
 | SRRat | SmellCooldown | float | 2-20 | — | 嗅觉冷却（秒） |
 | SRRat | SmellSeconds | float | 0.5-3 | — | 气味线显示时间（秒） |
-| SRRole | SprintMaxSeconds | float | 1-10 | — | 一次冲刺最长持续时间（秒） |
+| SRRat | TrailScreenHeight | float | 0.05-0.5 | — | 气味线起点在屏幕上的高度（0 底 1 顶），起点贴地在脚前 |
+| SRRatAnim | ReferenceSpeed | float | 0.5-6 | — | 动画按 1 倍速播放时对应的移动速度（米/秒） |
+| SRRatAnim | MaxPlaybackRate | float | 0.5-4 | — | 动画最快放几倍速 |
+| SRRatAnim | StopSpeed | float | 0-0.5 | — | 低于这个速度算站住（米/秒） |
+| SRRatAnim | IdleBlendSpeed | float | 1-30 | — | 跑姿和站姿之间切换有多快（越大越快） |
+| SRRole | SprintMaxSeconds | float | 1-10 | — | 猫一次冲刺最长持续时间（秒） |
+| SRRole | RatStaminaMultiplier | float | 0.3-1.5 | — | 老鼠耐力上限 = 猫的 × 这个值（0.7 = 少 30%） |
+| SRRole | GhostAlpha | float | 0.05-0.8 | — | 别人看到的鬼魂老鼠有多不透明（越小越透明） |
 | SRRole | SprintRegenPerSecond | float | 0.1-5 | — | 耐力每秒恢复量（秒/秒），越小越难连续冲刺 |
+| SRSewerAtmosphere | AmbientInside | float | 0-1 | — | 地下时的环境光强度 |
+| SRSewerAtmosphere | FogInside | float | 0-0.2 | — | 地下时的雾浓度（指数平方） |
+| SRSewerAtmosphere | BlendSeconds | float | 0.1-3 | — | 进出的过渡时间（秒） |
+| SRSewerLamp | Flicker | float | 0-1 | — | 抖动幅度（0 = 恒亮） |
+| SRSewerWater | ScrollX | float | 0-0.5 | — | 贴图每秒沿 X 滚动的比例 |
+| SRSewerWater | BobHeight | float | 0-0.05 | — | 水面上下起伏幅度（米） |
 

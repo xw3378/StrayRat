@@ -2,7 +2,11 @@
 // @calls SRRole SRCat SRRat SRHud
 // @tune RatSpeed:float:2-8:老鼠移速（米/秒）
 // @tune CatSpeed:float:2-9:猫移速（米/秒），略高于老鼠才有追逐压力
-// @tune SprintMultiplier:float:1-2.5:冲刺倍率，乘在基础移速上
+// @tune SprintMultiplier:float:1-2.5:猫的冲刺倍率，乘在猫的基础移速上
+// @tune RatSprintVsCat:float:0.8-2:老鼠冲刺速度 = 猫冲刺速度 × 这个倍数（1.3 = 快 30%）
+// @tune RatAcceleration:float:4-60:老鼠加速度（米/秒²），越大起步、急停、急转越利落
+// @tune CatAcceleration:float:4-60:猫加速度（米/秒²），比老鼠小，急转时会被甩开
+// @tune CatTurnMultiplier:float:0.3-1:猫转视角的速度倍率（老鼠为 1），越小猫转身越慢
 // @tune GhostSpeedMultiplier:float:0.5-2:被抓住后幽灵状态的移速倍率
 // @tune LookSensitivity:float:0.5-6:按住右键时的转视角灵敏度（度/像素）
 // @tune Gravity:float:-40--5:重力加速度（米/秒²）
@@ -27,11 +31,23 @@ namespace StrayRat
         [Tooltip("老鼠基础移速（米/秒）。")]
         [SerializeField] private float ratSpeed = 2.6f;
 
-        [Tooltip("猫基础移速（米/秒）。比老鼠快一点，但冲刺耐力相同。")]
+        [Tooltip("猫基础移速（米/秒）。平时比老鼠快；但冲刺时老鼠更快，只是老鼠耐力少 30%。")]
         [SerializeField] private float catSpeed = 3.1f;
 
-        [Tooltip("冲刺倍率。")]
+        [Tooltip("猫的冲刺倍率（猫冲刺 = 猫基础移速 × 这个值）。")]
         [SerializeField] private float sprintMultiplier = 1.5f;
+
+        [Tooltip("老鼠冲刺速度 = 猫冲刺速度 × 这个倍数。1.3 = 比猫快 30%。平时走路仍是猫快。")]
+        [SerializeField] private float ratSprintVsCat = 1.3f;
+
+        [Tooltip("老鼠加速度（米/秒²）。起步、急停、换方向都靠它 —— 老鼠能突然拐弯甩开猫。")]
+        [SerializeField] private float ratAcceleration = 30f;
+
+        [Tooltip("猫加速度（米/秒²）。比老鼠小：猫直线追得上，但急转弯会冲过头。")]
+        [SerializeField] private float catAcceleration = 12f;
+
+        [Tooltip("猫转视角的速度倍率（老鼠是 1）。小于 1 时猫转身比老鼠慢。")]
+        [SerializeField] private float catTurnMultiplier = 0.8f;
 
         [Tooltip("幽灵状态移速倍率。")]
         [SerializeField] private float ghostSpeedMultiplier = 1.1f;
@@ -68,13 +84,20 @@ namespace StrayRat
         private float _eyeHeight;
         private float _eyeY;
         private bool _eyeReady;
+        private Vector3 _planarVelocity;
 
         public float CurrentSpeed
         {
             get
             {
-                float speed = _role != null && _role.IsCat ? catSpeed : ratSpeed;
-                if (_role != null && _role.Sprinting) speed *= sprintMultiplier;
+                bool isCat = _role != null && _role.IsCat;
+                float speed = isCat ? catSpeed : ratSpeed;
+                if (_role != null && _role.Sprinting)
+                {
+                    // 冲刺速度直接按猫的冲刺速度算：猫 = 基础 × 倍率，老鼠 = 猫冲刺 × ratSprintVsCat。
+                    float catSprint = catSpeed * sprintMultiplier;
+                    speed = isCat ? catSprint : catSprint * ratSprintVsCat;
+                }
                 if (_role != null && _role.Carrying) speed *= carrySpeedMultiplier;
                 if (_role != null && _role.Caught) speed *= ghostSpeedMultiplier;
 
@@ -133,22 +156,32 @@ namespace StrayRat
             if (move.sqrMagnitude > 1f) move.Normalize();
 
             float speed = CurrentSpeed;
+
+            // 加速度：速度不再瞬间到位，而是以每秒 accel 米/秒的速度追向目标。
+            // 老鼠的 accel 大，所以起步、急停、反向都比猫利落 —— 急转弯能甩开猫。
+            bool isCat = _role != null && _role.IsCat;
+            float accel = isCat ? catAcceleration : ratAcceleration;
+            Vector3 targetVelocity = move * speed;
+            if (_role != null && _role.Eating) _planarVelocity = Vector3.zero;
+            else _planarVelocity = Vector3.MoveTowards(_planarVelocity, targetVelocity, accel * Time.deltaTime);
+
             if (_controller != null && _controller.enabled)
             {
                 _verticalSpeed += gravity * Time.deltaTime;
                 if (_controller.isGrounded && _verticalSpeed < 0f) _verticalSpeed = -2f;
 
-                Vector3 velocity = move * speed + Vector3.up * _verticalSpeed;
+                Vector3 velocity = _planarVelocity + Vector3.up * _verticalSpeed;
                 _controller.Move(velocity * Time.deltaTime);
             }
             else
             {
-                transform.position += move * (speed * Time.deltaTime);
+                transform.position += _planarVelocity * Time.deltaTime;
             }
 
             if (Input.GetMouseButton(1))
             {
-                _yaw += Input.GetAxis("Mouse X") * lookSensitivity;
+                float turn = isCat ? catTurnMultiplier : 1f;
+                _yaw += Input.GetAxis("Mouse X") * lookSensitivity * turn;
                 transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             }
 
@@ -196,6 +229,7 @@ namespace StrayRat
             transform.rotation = rotation;
             _yaw = rotation.eulerAngles.y;
             _verticalSpeed = 0f;
+            _planarVelocity = Vector3.zero;
             // 瞬移后眼位要跟着「落地」而不是从旧位置缓缓飘过来。
             _eyeReady = false;
             if (_controller != null && IsOwner) _controller.enabled = true;

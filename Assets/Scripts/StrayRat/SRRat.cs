@@ -1,12 +1,13 @@
-// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 排出指向最近奶酪的气味线；跑动时上报脚步声。
+// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 同时排出两条气味线（黄色→最近奶酪，深棕橙→最近井盖/下水道）；跑动时上报脚步声。
 //       死了变成鬼魂后：收不了奶酪，但仍然能 R 嗅、能 Q 报点、能聊天，猫也抓不到它。
-// @calls SRRole SRMover SRGame SRCheese SRCat SRHud
+// @calls SRRole SRMover SRGame SRCheese SRCat SRHud SRManhole SRSewerAtmosphere
 // @tune PickupRange:float:0.5-4:收奶酪判定距离（米）
 // @tune InteractRange:float:0.5-5:拉杆判定距离（米）
 // @tune SoundInterval:float:0.2-2:脚步声上报间隔（秒），越小猫听得越勤
 // @tune SoundHearRange:float:5-40:猫能听见的范围（米），超出服务器不转发
 // @tune SmellCooldown:float:2-20:嗅觉冷却（秒）
 // @tune SmellSeconds:float:0.5-3:气味线显示时间（秒）
+// @tune TrailScreenHeight:float:0.05-0.5:气味线起点在屏幕上的高度（0 底 1 顶），起点贴地在脚前
 
 using MPBlocks.Gameplay;
 using Unity.Netcode;
@@ -47,6 +48,12 @@ namespace StrayRat
         [Tooltip("气味线颜色。")]
         [SerializeField] private Color scentColor = new Color(1f, 0.92f, 0.35f, 0.9f);
 
+        [Tooltip("气味线起点在屏幕上的高度（0 = 最底，1 = 最顶）。起点贴地，在脚前。")]
+        [SerializeField] private float trailScreenHeight = 0.2f;
+
+        [Tooltip("通往下水道（最近井盖）的气味线颜色：深棕橙。")]
+        [SerializeField] private Color sewerScentColor = new Color(0.55f, 0.28f, 0.08f, 0.95f);
+
         private SRRole _role;
 
         private float _soundTimer;
@@ -54,6 +61,8 @@ namespace StrayRat
         private float _readyAtSmell;
 
         private LineRenderer _scent;
+        private LineRenderer _sewerScent;
+        private SRMover _mover;
         private float _scentStart;
         private float _scentEnd;
 
@@ -74,7 +83,9 @@ namespace StrayRat
         public override void OnNetworkDespawn()
         {
             if (_scent != null) Destroy(_scent.gameObject);
+            if (_sewerScent != null) Destroy(_sewerScent.gameObject);
             _scent = null;
+            _sewerScent = null;
         }
 
         private void Update()
@@ -315,64 +326,133 @@ namespace StrayRat
         }
 
         // ── R：气味线，只在自己屏幕上 ───────────────────────────────────
+        // 一次 R 同时排出两条：黄色指向最近的奶酪，深棕橙色指向最近的井盖（下水道入口）。
+        // 已经在下水道里时不再给井盖那条 —— 你已经到了。
         private void TrySmell()
         {
             if (Time.time < _readyAtSmell) return;
 
-            SRCheese target = FindNearestCheese(out float distance);
-            if (target == null) return;
+            SRCheese cheese = FindNearestCheese(out _);
+            SRManhole manhole = FindSewerEntrance();
+            if (cheese == null && manhole == null) return;
 
             _readyAtSmell = Time.time + smellCooldown;
             _scentStart = Time.time;
             _scentEnd = Time.time + smellSeconds;
 
-            if (_scent == null)
-            {
-                var go = new GameObject("ScentTrail");
-                go.transform.SetParent(null);
-                _scent = go.AddComponent<LineRenderer>();
-                _scent.material = new Material(Shader.Find("Sprites/Default"));
-                _scent.widthMultiplier = 0.10f;
-                _scent.numCapVertices = 4;
-                _scent.useWorldSpace = true;
-                _scent.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                _scent.receiveShadows = false;
-                _scent.positionCount = 20;
-            }
+            if (_scent == null) _scent = MakeTrail("ScentTrail");
+            if (_sewerScent == null) _sewerScent = MakeTrail("SewerScentTrail");
 
-            _scent.gameObject.SetActive(true);
+            _scent.gameObject.SetActive(cheese != null);
+            _sewerScent.gameObject.SetActive(manhole != null);
+        }
+
+        private SRManhole FindSewerEntrance()
+        {
+            if (SRSewerAtmosphere.LocalInside) return null;
+            return SRManhole.NearestTo(transform.position, false);
+        }
+
+        private static LineRenderer MakeTrail(string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(null);
+            var line = go.AddComponent<LineRenderer>();
+            line.material = new Material(Shader.Find("Sprites/Default"));
+            line.widthMultiplier = 0.10f;
+            line.numCapVertices = 4;
+            line.useWorldSpace = true;
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            line.receiveShadows = false;
+            line.positionCount = 20;
+            line.gameObject.SetActive(false);
+            return line;
         }
 
         private void UpdateScent()
         {
-            if (_scent == null || !_scent.gameObject.activeSelf) return;
+            bool cheeseOn = _scent != null && _scent.gameObject.activeSelf;
+            bool sewerOn = _sewerScent != null && _sewerScent.gameObject.activeSelf;
+            if (!cheeseOn && !sewerOn) return;
 
             float life = Mathf.InverseLerp(_scentStart, _scentEnd, Time.time);
             if (life >= 1f)
             {
-                _scent.gameObject.SetActive(false);
+                if (_scent != null) _scent.gameObject.SetActive(false);
+                if (_sewerScent != null) _sewerScent.gameObject.SetActive(false);
                 return;
             }
 
-            SRCheese target = FindNearestCheese(out _);
-            Vector3 from = transform.position + transform.forward * 2f;
-            from.y = transform.position.y + 0.05f;
-            Vector3 to = target != null ? target.transform.position + Vector3.up * 0.12f : from + transform.forward * 3f;
+            if (cheeseOn)
+            {
+                SRCheese cheese = FindNearestCheese(out _);
+                Vector3? to = cheese != null ? cheese.transform.position + Vector3.up * 0.12f : (Vector3?)null;
+                DrawTrail(_scent, to, scentColor, life, 0f);
+            }
 
-            int count = _scent.positionCount;
+            if (sewerOn)
+            {
+                SRManhole manhole = FindSewerEntrance();
+                if (manhole == null)
+                {
+                    // 刚钻进下水道：这条线没意义了，直接收掉。
+                    _sewerScent.gameObject.SetActive(false);
+                }
+                else
+                {
+                    DrawTrail(_sewerScent, manhole.transform.position + Vector3.up * 0.08f, sewerScentColor, life, 1.7f);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 气味线的起点：贴地、在自己脚前，并且落在屏幕下方约 20% 的位置。
+        /// 做法是从相机穿过视口 (0.5, 0.2) 打一条射线，和脚底那一层水平面求交。
+        /// 抬头看天时射线碰不到地面，就退回到脚前 0.4 米。
+        /// </summary>
+        private Vector3 TrailStart()
+        {
+            float groundY = transform.position.y + 0.02f;
+            Vector3 flatForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+            Vector3 fallback = transform.position + flatForward * 0.4f;
+            fallback.y = groundY;
+
+            if (_mover == null) _mover = GetComponent<SRMover>();
+            Camera cam = _mover != null && _mover.PlayerCamera != null ? _mover.PlayerCamera : Camera.main;
+            if (cam == null) return fallback;
+
+            Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, trailScreenHeight, 0f));
+            var ground = new Plane(Vector3.up, new Vector3(0f, groundY, 0f));
+            if (!ground.Raycast(ray, out float enter)) return fallback;
+
+            Vector3 hit = ray.GetPoint(enter);
+            Vector3 offset = Vector3.ProjectOnPlane(hit - transform.position, Vector3.up);
+            // 太近会钻进自己身体里，太远（几乎平视时）就不算「脚边」了。
+            if (offset.magnitude < 0.15f || offset.magnitude > 2.5f) return fallback;
+
+            return hit;
+        }
+
+        /// <summary>画一条从鼻子前方飘向目标的气味线；phase 让两条线的摆动错开，不至于叠成一条。</summary>
+        private void DrawTrail(LineRenderer line, Vector3? target, Color color, float life, float phase)
+        {
+            Vector3 from = TrailStart();
+            Vector3 to = target ?? from + transform.forward * 3f;
+
+            int count = line.positionCount;
             for (int i = 0; i < count; i++)
             {
                 float t = i / (float)(count - 1);
                 Vector3 p = Vector3.Lerp(from, to, t);
                 p.y += Mathf.Sin(t * Mathf.PI) * 0.25f;
-                p.x += Mathf.Sin(t * 7f + Time.time * 3f) * 0.06f;
-                _scent.SetPosition(i, p);
+                p.x += Mathf.Sin(t * 7f + Time.time * 3f + phase) * 0.06f;
+                line.SetPosition(i, p);
             }
 
-            float alpha = Mathf.Lerp(scentColor.a, 0f, life);
-            _scent.startColor = new Color(scentColor.r, scentColor.g, scentColor.b, alpha);
-            _scent.endColor = new Color(scentColor.r, scentColor.g, scentColor.b, alpha * 0.15f);
-            _scent.widthMultiplier = Mathf.Lerp(0.10f, 0.02f, life);
+            float alpha = Mathf.Lerp(color.a, 0f, life);
+            line.startColor = new Color(color.r, color.g, color.b, alpha);
+            line.endColor = new Color(color.r, color.g, color.b, alpha * 0.15f);
+            line.widthMultiplier = Mathf.Lerp(0.10f, 0.02f, life);
         }
     }
 }

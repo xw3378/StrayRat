@@ -100,3 +100,40 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: Connect the imported rat-animated package to the player.
 - What changed: Unpacked `RAT.fbx` from `rat-animated/source/RAT.zip` (the zip itself cannot be imported). `SRBuild` now sets the FBX to Legacy animation with its one clip looping, marks `Rat_NRM.png` as a normal map, builds a `RatModel` material from the package textures, and replaces the rat capsule in the player prefab with the skinned model (0.48 m nose to tail, centred, feet on the ground). New `SRRatAnim` plays the run cycle at a rate matched to how fast the rat is actually moving and returns to the first frame when it stops. `SRRole` uses lighter A/B tints when the body is textured.
 - Result: Verb and win/loss unchanged. Rats are now visibly animated rats instead of capsules (seen by other players and the cat; your own rat stays hidden in first person).
+
+## Interaction 008 — NEXT panel moved to the top of the screen
+
+- Date: 2026-11-18
+- Who asked: student
+- Request: Move the text box that explains the next action to the top of the screen.
+- What changed: `SRHud.DrawGuide` now draws the NEXT panel at the top centre (3.5% from the top) instead of 70% down. The ghost cheese-mark readout (`DrawGhostMark`) moved down slightly (15% / 18%) so it sits under the panel instead of behind it.
+- Result: Verb and win/loss unchanged. The next-step guidance is read at the top of the screen, leaving the lower centre clear for the interaction prompts.
+
+## Interaction 009 — Second sniff trail to the sewer
+
+- Date: 2026-11-18
+- Who asked: student
+- Request: The sniff (R) should also show a dark brown-orange trail toward the sewers, at the same time as the cheese trail.
+- What changed: `SRRat.TrySmell` now spawns two scent lines on one R press: the existing yellow line to the nearest cheese, and a new dark brown-orange line (`sewerScentColor`) to the nearest manhole (`SRManhole.NearestTo`, entrances only). The sewer line is skipped while the rat is already in the sewer and disappears if the rat drops in while it is showing. The two lines wiggle out of phase so they stay distinct. Same cooldown and duration as before.
+- Result: Verb and win/loss unchanged. One sniff now answers both "where is cheese" and "where is safety", making the sewer escape easier to find under pressure.
+
+## Interaction 010 — Scent trails start at the rat's feet
+
+- Date: 2026-11-18
+- Who asked: student
+- Request: Start the smell trails right at the player's feet, on the ground, around the bottom 20% of the screen.
+- What changed: `SRRat.TrailStart` casts a ray from the player camera through the screen point at 20% height (new tunable `trailScreenHeight`, default 0.2) and starts both scent lines where it meets the ground under the rat. If the ray misses the ground or lands too close / too far (looking up or straight ahead), it falls back to 0.4 m in front of the feet. Previously the lines started 2 m ahead.
+- Result: Verb and win/loss unchanged. Both trails now visibly grow out of the rat's own position, so it reads as the rat following its nose.
+
+## Interaction 011 — Rat vs cat movement, standing idle, permanent ghosts
+
+- Date: 2026-11-18
+- Who asked: student
+- Request: Rats turn more sharply and accelerate harder than the cat; rat sprint 30% faster than cat sprint but rat stamina 30% less; cat's normal run still faster than the rat's. Rat idle should be a standing pose, not frozen mid-run. Caught rats should not respawn and should look very translucent and white.
+- What changed:
+  - `SRMover`: movement now has acceleration (rat 30 m/s², cat 12 m/s²) instead of instant velocity, so the rat starts, stops and changes direction much faster. Cat mouse-turn is 0.8× the rat's (`catTurnMultiplier`). Sprint: cat = 3.1 × 1.5 = 4.65 m/s, rat = cat sprint × 1.3 (`ratSprintVsCat`) ≈ 6.05 m/s. Normal speeds unchanged (rat 2.6, cat 3.1).
+  - `SRRole`: rat stamina cap = cat's × 0.7 (`ratStaminaMultiplier`): 2.45 s vs 3.5 s of sprint; same regen rate. Ghost rats (seen by others) switch to a translucent white unlit material (`ghostAlpha` 0.22) with no shadow.
+  - `SRGame`: new `respawnGhosts` (default off). A caught rat stays a ghost until the round ends; `GhostSeconds` only matters if respawn is turned back on.
+  - `SRHud`: the ghost player sees a faint white haze over the whole screen with a whiter edge; the ghost banner says NO RESPAWN THIS ROUND.
+  - `SRRatAnim`: when standing still the bones blend back to the model's bind pose (its standing shape) instead of freezing on frame 1 of the run cycle (`standWhenIdle`, `idleBlendSpeed`). Max playback rate raised to 2.6 for the faster sprint.
+- Result: Verb unchanged. Win/loss rule text unchanged (cat still wins when both rats are ghosts), but losing a rat is now permanent for the round, so the cat's win gets easier and the surviving rat carries the round alone. Chases now favour the rat in bursts (sharp turns, short fast sprint) and the cat over distance (higher base speed, longer stamina).

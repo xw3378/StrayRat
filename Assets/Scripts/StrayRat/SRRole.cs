@@ -1,6 +1,8 @@
 // @role 玩家角色状态：谁是猫、谁是鼠、有没有被抓、是否正在冲刺、还剩多少耐力。全部由服务器写、所有人读。
 // @calls SRMover SRRat SRCat SRGame SRHud
-// @tune SprintMaxSeconds:float:1-10:一次冲刺最长持续时间（秒）
+// @tune SprintMaxSeconds:float:1-10:猫一次冲刺最长持续时间（秒）
+// @tune RatStaminaMultiplier:float:0.3-1.5:老鼠耐力上限 = 猫的 × 这个值（0.7 = 少 30%）
+// @tune GhostAlpha:float:0.05-0.8:别人看到的鬼魂老鼠有多不透明（越小越透明）
 // @tune SprintRegenPerSecond:float:0.1-5:耐力每秒恢复量（秒/秒），越小越难连续冲刺
 
 using Unity.Netcode;
@@ -33,14 +35,20 @@ namespace StrayRat
         [Tooltip("叼在嘴边的奶酪。只显示在别人的屏幕上 —— 自己第一人称看不到自己，改由 HUD 提示。")]
         [SerializeField] private GameObject carryVisual;
 
-        [Tooltip("冲刺最长持续时间（秒）。设为 0 等于关闭冲刺。")]
+        [Tooltip("猫冲刺最长持续时间（秒）。设为 0 等于关闭冲刺。")]
         [SerializeField] private float sprintMaxSeconds = 3.5f;
+
+        [Tooltip("老鼠耐力上限 = 猫的 × 这个值。0.7 = 比猫少 30%：老鼠冲得快，但冲不久。")]
+        [SerializeField] private float ratStaminaMultiplier = 0.7f;
 
         [Tooltip("耐力每秒恢复量（秒/秒）。低于 1 时猫鼠都需要等一会儿才能再冲刺。")]
         [SerializeField] private float sprintRegenPerSecond = 0.7f;
 
-        [Tooltip("被抓住（幽灵）时身体的颜色。")]
-        [SerializeField] private Color ghostColor = new Color(0.75f, 0.85f, 1f, 1f);
+        [Tooltip("被抓住（幽灵）时身体的颜色。透明度由 ghostAlpha 控制。")]
+        [SerializeField] private Color ghostColor = new Color(0.92f, 0.96f, 1f, 1f);
+
+        [Tooltip("鬼魂老鼠的不透明度：越小越透明。")]
+        [SerializeField] private float ghostAlpha = 0.22f;
 
         private readonly NetworkVariable<int> _role = new NetworkVariable<int>(
             RoleNone, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -70,6 +78,10 @@ namespace StrayRat
         private float _pushTimer;
         private bool _sprintWanted;
         private Renderer _bodyRenderer;
+        private Renderer[] _bodyRenderers;
+        private Material[][] _normalMaterials;
+        private Material[][] _ghostMaterials;
+        private UnityEngine.Rendering.ShadowCastingMode[] _normalShadows;
         private SRMover _mover;
         private Color _baseColor = Color.white;
 
@@ -93,10 +105,11 @@ namespace StrayRat
 
         /// <summary>服务器专用：手上那块奶酪。客户端拿到的是 null。</summary>
         public SRCheese ServerCarried => _serverCarried;
-        public float SprintMaxSeconds => sprintMaxSeconds;
+        /// <summary>这个角色的耐力上限（秒）。老鼠 = 猫 × ratStaminaMultiplier。</summary>
+        public float SprintMaxSeconds => IsRat ? sprintMaxSeconds * ratStaminaMultiplier : sprintMaxSeconds;
 
         /// <summary>耐力百分比 0…1，HUD 用。</summary>
-        public float Stamina01 => sprintMaxSeconds <= 0f ? 0f : Mathf.Clamp01(_stamina.Value / sprintMaxSeconds);
+        public float Stamina01 => SprintMaxSeconds <= 0f ? 0f : Mathf.Clamp01(_stamina.Value / SprintMaxSeconds);
 
         /// <summary>给 HUD / 播报用的角色名。</summary>
         public string RoleLabel
@@ -119,7 +132,7 @@ namespace StrayRat
             _caught.OnValueChanged += HandleCaughtChanged;
             _carrying.OnValueChanged += HandleCarryingChanged;
 
-            _staminaServer = sprintMaxSeconds;
+            _staminaServer = SprintMaxSeconds;
             if (IsServer) _stamina.Value = _staminaServer;
 
             ApplyRole();
@@ -214,8 +227,9 @@ namespace StrayRat
         {
             if (!IsServer) return;
 
+            float max = SprintMaxSeconds;
             _staminaServer = Mathf.Clamp(
-                _staminaServer + sprintMaxSeconds * Mathf.Clamp01(fraction), 0f, sprintMaxSeconds);
+                _staminaServer + max * Mathf.Clamp01(fraction), 0f, max);
             _stamina.Value = _staminaServer;
         }
 
@@ -223,7 +237,7 @@ namespace StrayRat
         public void ServerResetStamina()
         {
             if (!IsServer) return;
-            _staminaServer = sprintMaxSeconds;
+            _staminaServer = SprintMaxSeconds;
             _stamina.Value = _staminaServer;
             _sprinting.Value = false;
         }
@@ -238,12 +252,13 @@ namespace StrayRat
                              && !_caught.Value
                              && !_eating.Value
                              && HasRole
-                             && sprintMaxSeconds > 0f
+                             && SprintMaxSeconds > 0f
                              && _staminaServer > 0.02f;
 
             float dt = Time.deltaTime;
+            float maxStamina = SprintMaxSeconds;
             if (canSprint) _staminaServer = Mathf.Max(0f, _staminaServer - dt);
-            else _staminaServer = Mathf.Min(sprintMaxSeconds, _staminaServer + sprintRegenPerSecond * dt);
+            else _staminaServer = Mathf.Min(maxStamina, _staminaServer + sprintRegenPerSecond * dt);
 
             _sprinting.Value = canSprint;
 
@@ -254,7 +269,17 @@ namespace StrayRat
             _stamina.Value = _staminaServer;
         }
 
-        private void HandleRoleChanged(int previous, int current) => ApplyRole();
+        private void HandleRoleChanged(int previous, int current)
+        {
+            // 换了角色，耐力上限也跟着变（老鼠比猫少）：服务器直接回满到新上限。
+            if (IsServer)
+            {
+                _staminaServer = SprintMaxSeconds;
+                _stamina.Value = _staminaServer;
+            }
+
+            ApplyRole();
+        }
         private void HandleCaughtChanged(bool previous, bool current) => ApplyCaught();
         private void HandleCarryingChanged(bool previous, bool current) => ApplyCarry();
 
@@ -281,6 +306,7 @@ namespace StrayRat
             }
 
             GameObject body = isCat ? catBody : ratBody;
+            RestoreNormalMaterials();
             _bodyRenderer = body != null ? body.GetComponentInChildren<Renderer>() : null;
             if (_bodyRenderer != null)
             {
@@ -295,15 +321,91 @@ namespace StrayRat
                 _bodyRenderer.material.color = _baseColor;
             }
 
+            // 在上过 A/B 底色之后再记「正常材质」，鬼魂结束时才能恢复成带底色的样子。
+            CacheBodyRenderers(body);
             ApplyCaught();
         }
 
         private void ApplyCaught()
         {
-            // 幽灵：整只变白，让「我现在碰不到奶酪、猫也抓不到我」在屏幕上看得见。
-            // 只改颜色、不动位置，避免破坏预制体里身体的高度。
+            // 幽灵：整只变成半透明的白色，让「我现在碰不到奶酪、猫也抓不到我」在屏幕上一眼看得出。
+            // 自己（第一人称）看不到自己的身体，所以自己这一侧由 HUD 盖一层白雾。
+            // 只换材质、不动位置，避免破坏预制体里身体的高度。
             if (_bodyRenderer == null || IsOwner) return;
-            _bodyRenderer.material.color = _caught.Value ? ghostColor : _baseColor;
+
+            if (_caught.Value)
+            {
+                ApplyGhostMaterials();
+            }
+            else
+            {
+                RestoreNormalMaterials();
+                _bodyRenderer.material.color = _baseColor;
+            }
+        }
+
+        private void CacheBodyRenderers(GameObject body)
+        {
+            _bodyRenderers = body != null ? body.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
+            _normalMaterials = new Material[_bodyRenderers.Length][];
+            _normalShadows = new UnityEngine.Rendering.ShadowCastingMode[_bodyRenderers.Length];
+            _ghostMaterials = null;
+            for (int i = 0; i < _bodyRenderers.Length; i++)
+            {
+                _normalMaterials[i] = _bodyRenderers[i].sharedMaterials;
+                _normalShadows[i] = _bodyRenderers[i].shadowCastingMode;
+            }
+        }
+
+        /// <summary>
+        /// 鬼魂材质：Sprites/Default 是不受光、带透明度的着色器（气味线也用它），
+        /// 沿用原来的贴图让轮廓和毛色细节隐约还在，再整体压成很淡的白色。
+        /// </summary>
+        private void ApplyGhostMaterials()
+        {
+            if (_bodyRenderers == null) return;
+
+            if (_ghostMaterials == null)
+            {
+                Shader shader = Shader.Find("Sprites/Default");
+                if (shader == null) return;
+
+                var tint = new Color(ghostColor.r, ghostColor.g, ghostColor.b, Mathf.Clamp01(ghostAlpha));
+                _ghostMaterials = new Material[_bodyRenderers.Length][];
+                for (int i = 0; i < _bodyRenderers.Length; i++)
+                {
+                    Material[] source = _normalMaterials[i];
+                    var ghosts = new Material[source.Length];
+                    for (int j = 0; j < source.Length; j++)
+                    {
+                        var m = new Material(shader) { name = "Ghost" };
+                        if (source[j] != null && source[j].mainTexture != null) m.mainTexture = source[j].mainTexture;
+                        m.color = tint;
+                        m.renderQueue = 3100;
+                        ghosts[j] = m;
+                    }
+                    _ghostMaterials[i] = ghosts;
+                }
+            }
+
+            for (int i = 0; i < _bodyRenderers.Length; i++)
+            {
+                if (_bodyRenderers[i] == null) continue;
+                _bodyRenderers[i].sharedMaterials = _ghostMaterials[i];
+                _bodyRenderers[i].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+        }
+
+        private void RestoreNormalMaterials()
+        {
+            if (_bodyRenderers == null || _normalMaterials == null) return;
+
+            for (int i = 0; i < _bodyRenderers.Length; i++)
+            {
+                if (_bodyRenderers[i] == null) continue;
+                _bodyRenderers[i].sharedMaterials = _normalMaterials[i];
+                _bodyRenderers[i].shadowCastingMode = _normalShadows[i];
+            }
         }
 
         private void ApplyCarry()
