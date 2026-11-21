@@ -1,11 +1,13 @@
 // @role 全部界面：标题页、进局后的状态条、鬼魂聊天与报点、回合计分板。
 //       视觉照 GameTwo 的标题页复刻：Kindly Crunch 手写体、黄字、橙色按钮、暗色遮罩。
-// @calls SRGame SRRole SRRat SRCat SRMover NetBootstrap
+// @calls SRGame SRRole SRRat SRCat SRMover SRSpill NetBootstrap
 // @tune UiScale:float:0.6-2:整体界面缩放（1 为 1080p 基准）
-// @tune ToastSeconds:float:1-6:提示条停留时间（秒）
+// @tune ToastSeconds:float:1-6:没有顶部任务框时（还没分到角色）屏幕中间提示条的停留时间（秒）
+// @tune AlertSeconds:float:1-12:提示在顶部任务框里闪现、停留多久再恢复成任务（秒）
 
 using System.Collections.Generic;
 using MPBlocks.Core;
+using MPBlocks.Gameplay;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -29,8 +31,11 @@ namespace StrayRat
         [Tooltip("整体界面缩放，1 为 1080p 基准。")]
         [SerializeField] private float uiScale = 1f;
 
-        [Tooltip("提示条停留时间（秒）。")]
+        [Tooltip("没有顶部任务框时，屏幕中间提示条的停留时间（秒）。")]
         [SerializeField] private float toastSeconds = 2.4f;
+
+        [Tooltip("提示在顶部任务框里停留多久再恢复成任务（秒）。")]
+        [SerializeField] private float alertSeconds = 6f;
 
         [Tooltip("联机地址输入框的默认值。")]
         [SerializeField] private string address = "127.0.0.1";
@@ -49,6 +54,24 @@ namespace StrayRat
 
         private static readonly List<string> Toasts = new List<string>();
         private static float _toastUntil;
+
+        /// <summary>提示的种类，决定顶部任务框闪什么颜色。</summary>
+        public enum AlertKind { Info, Danger, Good, Spill }
+
+        private static readonly Color GoodTint = new Color(0.55f, 0.88f, 0.48f);
+
+        // 顶部任务框里的提示：最新的一条顶掉旧的。
+        private static string _alertText;
+        private static Color _alertColor;
+        private static float _alertStart;
+        private static float _alertUntil;
+        private bool _guideDrawn;
+
+        // 自己被抓的那一刻：任务框先闪红 GhostIntroSeconds 秒，再褪成鬼魂的白色。
+        private static float _caughtAt = -100f;
+        private const float GhostIntroSeconds = 2f;
+        private const float GhostFadeSeconds = 0.6f;
+        private static readonly Color GhostWhite = new Color(0.95f, 0.97f, 1f);
         private static string _lanIp;
 
         private struct ChatLine
@@ -101,12 +124,32 @@ namespace StrayRat
             if (Instance == this) Instance = null;
         }
 
-        public void Toast(string message)
+        /// <summary>
+        /// 发一条提示。进局后它在顶部任务框里闪一下颜色、替换任务文字，停 alertSeconds 秒后恢复；
+        /// 还没分到角色（看不到任务框）时，退回屏幕中间的提示条。seconds &gt; 0 时用它代替默认时长。
+        /// </summary>
+        public void Toast(string message, AlertKind kind = AlertKind.Info, float seconds = -1f)
         {
             if (string.IsNullOrEmpty(message)) return;
             Toasts.Add(message);
             if (Toasts.Count > 4) Toasts.RemoveAt(0);
             _toastUntil = Time.time + toastSeconds;
+
+            _alertText = message;
+            _alertColor = ColorFor(kind);
+            _alertStart = Time.time;
+            _alertUntil = Time.time + (seconds > 0f ? seconds : alertSeconds);
+        }
+
+        private static Color ColorFor(AlertKind kind)
+        {
+            switch (kind)
+            {
+                case AlertKind.Danger: return Danger;
+                case AlertKind.Good: return GoodTint;
+                case AlertKind.Spill: return SRSpill.SpillGreen;
+                default: return Accent;
+            }
         }
 
         // 黑场：传送、重生这类硬切用。画在 OnGUI 的最后，盖在所有界面之上。
@@ -147,11 +190,13 @@ namespace StrayRat
                 _ghostEndsAt = ghostFor > 0f ? Time.time + ghostFor : 0f;
                 _chatOpen = false;
                 _chatText = string.Empty;
-                Toast("YOU ARE DEAD");
+                // 不发普通提示：任务框自己会闪红「YOU WERE CAUGHT」再变成鬼魂任务。
+                _caughtAt = Time.time;
+                _alertUntil = 0f;
                 return;
             }
 
-            Toast("A RAT BECAME A GHOST");
+            Toast("A RAT BECAME A GHOST", AlertKind.Danger);
         }
 
         public void OnRatRespawned(ulong ratClientId)
@@ -164,11 +209,11 @@ namespace StrayRat
                 _ghostEndsAt = 0f;
                 _chatOpen = false;
                 _chatText = string.Empty;
-                Toast("YOU ARE BACK");
+                Toast("YOU ARE BACK", AlertKind.Good);
                 return;
             }
 
-            Toast("A RAT IS BACK");
+            Toast("A RAT IS BACK", AlertKind.Good);
         }
 
         public void PushChat(string senderLabel, string text)
@@ -435,7 +480,8 @@ namespace StrayRat
 
         private void DrawJoinForm(NetBootstrap bootstrap, float w, float h, float k)
         {
-            Text(w * 0.5f, h * 0.650f, "JOIN A FRIEND'S GAME", Mathf.RoundToInt(26f * k), InkDim);
+            // 往下挪：0.650 会和上面的署名（0.622）叠在一起。
+            Text(w * 0.5f, h * 0.700f, "JOIN A FRIEND'S GAME", Mathf.RoundToInt(26f * k), InkDim);
 
             if (string.IsNullOrEmpty(address))
             {
@@ -443,7 +489,7 @@ namespace StrayRat
                 address = PlayerPrefs.GetString("sr_last_ip", fallback);
             }
 
-            float fy = h * 0.712f;
+            float fy = h * 0.760f;
             Text(w * 0.5f - 250f * k, fy + 12f * k, "ADDRESS", Mathf.RoundToInt(22f * k), InkDim, TextAnchor.UpperLeft);
 
             var fieldStyle = new GUIStyle(Style(Mathf.RoundToInt(26f * k), Ink, TextAnchor.MiddleLeft))
@@ -481,6 +527,7 @@ namespace StrayRat
             // 自己变成鬼魂：第一人称看不到自己的身体，所以整个画面蒙一层很淡的白雾，
             // 四周再压一圈稍浓的白边。先画它，其余界面文字都盖在上面。
             DrawGhostHaze(me, w, h, k);
+            _guideDrawn = false;
 
             RefreshWorldCache();
 
@@ -543,12 +590,17 @@ namespace StrayRat
                     {
                         Text(x, barY + 46f * k, "SNIFF IN " + ratComp.SmellCooldownRemaining.ToString("F1"), tiny, InkDim, TextAnchor.UpperLeft);
                     }
+
+                    // 手里有绿黏液：左栏多一行，提醒随时能按 F。
+                    if (me.HasSpill)
+                    {
+                        Text(x, barY + 72f * k, "GREEN SPILL  ·  PRESS F", tiny, SRSpill.SpillGreen, TextAnchor.UpperLeft);
+                    }
                 }
             }
 
             DrawRatStates(w - x, y, k, mid, me);
             DrawGhostMark(me, w, h, k);
-            DrawGhostBanner(me, w, h, k);
             DrawChatInput(me, w, h, k);
             DrawChatLog(w, h, k);
             DrawSewerPrompts(me, w, h, k);
@@ -701,26 +753,6 @@ namespace StrayRat
             }
 
             GUI.color = Color.white;
-        }
-
-        private void DrawGhostBanner(SRRole me, float w, float h, float k)
-        {
-            if (me == null || !me.Caught) return;
-
-            float left = _ghostEndsAt > 0f ? Mathf.Max(0f, _ghostEndsAt - Time.time) : 0f;
-            string tail = _ghostEndsAt > 0f
-                ? "BACK IN " + left.ToString("F0") + "s"
-                : "NO RESPAWN THIS ROUND";
-
-            var rect = new Rect(0f, h * 0.30f, w, 86f * k);
-            GUI.color = new Color(0f, 0f, 0f, 0.55f);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = Color.white;
-
-            Text(w * 0.5f, rect.y + 10f * k, "YOU ARE A GHOST", Mathf.RoundToInt(36f * k), GhostTint);
-            Text(w * 0.5f, rect.y + 52f * k,
-                "T TO TALK  ·  Q TO MARK CHEESE  ·  " + tail,
-                Mathf.RoundToInt(22f * k), InkDim);
         }
 
         /// <summary>只有鬼魂能打开输入框；消息由服务器校验后再广播给所有人。</summary>
@@ -945,8 +977,7 @@ namespace StrayRat
             }
             else if (me.Caught)
             {
-                step = "SCOUT FOR YOUR PARTNER";
-                sub = "PRESS Q TO MARK THE NEAREST CHEESE";
+                GhostTask(me, out step, out sub, out threat, out threatColor);
             }
             else if (me.Eating)
             {
@@ -1033,16 +1064,77 @@ namespace StrayRat
             var rect = new Rect((w - cw) * 0.5f, h * 0.035f, cw, ch);
             float pad = 20f * k;
 
-            GUI.color = new Color(0.04f, 0.04f, 0.035f, 0.58f);
+            // ── 提示：在任务框里闪颜色、替换文字，时间到了再恢复成任务 ──────
+            // 猫被黏住是持续状态而不是一次性提示：黏多久就显示多久。
+            string label = "N E X T";
+            Color tint = Accent;
+            float flash = 0f;
+            bool alert = false;
+
+            bool ghost = me.IsGhost;
+            float sinceCaught = Time.time - _caughtAt;
+
+            if (me.IsCat && me.Stuck)
+            {
+                alert = true;
+                step = "STUCK IN THE GREEN SPILL";
+                sub = "YOU CAN'T MOVE OR CATCH  ·  WAIT IT OUT";
+                tint = SRSpill.SpillGreen;
+                flash = 0.45f + 0.25f * Mathf.Sin(Time.time * 9f);
+            }
+            else if (ghost && sinceCaught < GhostIntroSeconds)
+            {
+                // 刚被抓：红色连闪，说清楚发生了什么、还会不会回来。
+                alert = true;
+                step = "YOU WERE CAUGHT";
+                sub = _ghostEndsAt > 0f
+                    ? "YOU ARE A GHOST  ·  BACK IN " + Mathf.CeilToInt(Mathf.Max(0f, _ghostEndsAt - Time.time)) + "s"
+                    : "YOU ARE A GHOST NOW  ·  NO RESPAWN THIS ROUND";
+                tint = Danger;
+                flash = 0.35f + 0.65f * (0.5f + 0.5f * Mathf.Cos(sinceCaught * Mathf.PI * 2f * 2f));
+            }
+            else if (!string.IsNullOrEmpty(_alertText) && Time.time < _alertUntil)
+            {
+                alert = true;
+                tint = _alertColor;
+
+                // "主句  ·  补充" 拆成两行：前半句大字，后半句放小字那一行。
+                int dot = _alertText.IndexOf("  ·  ", System.StringComparison.Ordinal);
+                step = dot > 0 ? _alertText.Substring(0, dot) : _alertText;
+                sub = dot > 0 ? _alertText.Substring(dot + 5) : string.Empty;
+
+                // 前 1.2 秒连闪三下，之后保持淡淡的底色；最后 0.5 秒褪回原样。
+                float t = Time.time - _alertStart;
+                flash = t < 1.2f
+                    ? 0.30f + 0.70f * (0.5f + 0.5f * Mathf.Cos(t * Mathf.PI * 2f * 2.5f))
+                    : 0.30f;
+                flash *= Mathf.Clamp01((_alertUntil - Time.time) / 0.5f);
+            }
+
+            if (alert) label = ghost && sinceCaught < GhostIntroSeconds ? "C A U G H T" : "A L E R T";
+
+            // 鬼魂平时：任务框一直是淡淡的白色，刚被抓完那 0.6 秒从红色褪过来。
+            if (ghost && !alert)
+            {
+                label = "G H O S T";
+                float blend = Mathf.Clamp01((sinceCaught - GhostIntroSeconds) / GhostFadeSeconds);
+                tint = Color.Lerp(Danger, GhostWhite, blend);
+                flash = Mathf.Lerp(0.6f, 0.35f, blend);
+            }
+
+            Color dark = new Color(0.04f, 0.04f, 0.035f, 0.58f);
+            Color lit = new Color(tint.r * 0.55f, tint.g * 0.55f, tint.b * 0.55f, 0.82f);
+            GUI.color = Color.Lerp(dark, lit, flash);
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = new Color(Accent.r, Accent.g, Accent.b, 0.80f);
-            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, Mathf.Max(2f, 2f * k)), Texture2D.whiteTexture);
+            GUI.color = new Color(tint.r, tint.g, tint.b, alert ? 1f : 0.80f);
+            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, Mathf.Max(2f, (alert ? 4f : 2f) * k)), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            Text(rect.x + pad, rect.y + 9f * k, "N E X T", Mathf.RoundToInt(14f * k),
-                new Color(Accent.r, Accent.g, Accent.b, 0.85f), TextAnchor.UpperLeft);
+            Text(rect.x + pad, rect.y + 9f * k, label, Mathf.RoundToInt(14f * k),
+                new Color(tint.r, tint.g, tint.b, 0.95f), TextAnchor.UpperLeft);
             Text(rect.x + pad, rect.y + 27f * k, step, Mathf.RoundToInt(25f * k), Ink, TextAnchor.UpperLeft);
-            Text(rect.x + pad, rect.y + 60f * k, sub, Mathf.RoundToInt(15f * k), InkDim, TextAnchor.UpperLeft);
+            Text(rect.x + pad, rect.y + 60f * k, sub, Mathf.RoundToInt(15f * k), alert ? Ink : InkDim, TextAnchor.UpperLeft);
+            _guideDrawn = true;
 
             if (!string.IsNullOrEmpty(threat))
             {
@@ -1057,6 +1149,73 @@ namespace StrayRat
             Vector3 delta = to - from;
             float degrees = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
             return Mathf.RoundToInt(delta.magnitude) + " M  ·  " + Compass(degrees);
+        }
+
+        /// <summary>
+        /// 鬼魂这一刻最该做的事（按优先级）：
+        /// 手里有绿黏液 → 倒在猫的路上；站在拉杆旁 → 替队友拉；队友还活着 → 替它侦察；都没了 → 看完这一局。
+        /// 右侧那一行：猫离队友近时红字报警（提醒按 T 告诉它），否则显示队友在哪。
+        /// </summary>
+        private void GhostTask(SRRole me, out string step, out string sub, out string side, out Color sideColor)
+        {
+            side = null;
+            sideColor = InkDim;
+
+            SRRole partner = null;
+            foreach (SRRole role in _roles)
+            {
+                if (role == null || role == me || !role.IsRat || role.Caught) continue;
+                partner = role;
+                break;
+            }
+
+            string name = partner != null ? partner.RoleLabel.ToUpperInvariant() : "YOUR PARTNER";
+
+            bool nearLever = false;
+            foreach (Interactable lever in FindObjectsOfType<Interactable>())
+            {
+                if (lever != null && Vector3.Distance(lever.transform.position, me.transform.position) <= 3f)
+                {
+                    nearLever = true;
+                    break;
+                }
+            }
+
+            if (me.HasSpill)
+            {
+                step = "POUR YOUR SPILL IN THE CAT'S PATH";
+                sub = "F POURS IT  ·  THE CAT CAN'T CATCH YOU, SO WALK RIGHT UP TO IT";
+            }
+            else if (nearLever)
+            {
+                step = "PULL THE LEVER FOR " + name;
+                sub = "E PULLS IT  ·  HELP OPEN THE DOOR";
+            }
+            else if (partner != null)
+            {
+                step = "SCOUT FOR " + name;
+                sub = "Q MARKS THE NEAREST CHEESE  ·  T TO WARN ABOUT THE CAT  ·  R SNIFFS";
+            }
+            else
+            {
+                step = "NO RATS LEFT";
+                sub = "THE ROUND IS ALMOST OVER";
+            }
+
+            if (partner == null) return;
+
+            SRRole cat = NearestRole(partner.transform.position, true);
+            float catToPartner = cat != null ? Vector3.Distance(cat.transform.position, partner.transform.position) : float.MaxValue;
+            if (catToPartner < 10f)
+            {
+                side = "CAT IS " + Mathf.RoundToInt(catToPartner) + " M FROM " + name;
+                sideColor = Danger;
+            }
+            else
+            {
+                side = name + "  " + DistanceLine(me.transform.position, partner.transform.position);
+                sideColor = InkDim;
+            }
         }
 
         private SRRole NearestRole(Vector3 from, bool cat)
@@ -1135,10 +1294,12 @@ namespace StrayRat
             else if (me.Caught)
             {
                 keys = "WASD drift  ·  E levers  ·  R sniff  ·  Q mark cheese  ·  T talk";
+                if (me.HasSpill) keys += "  ·  F pour spill";
             }
             else
             {
                 keys = "WASD move  ·  hold right mouse to look  ·  E collect / store / manhole  ·  R sniff  ·  shift to sprint";
+                if (me.HasSpill) keys += "  ·  F pour spill";
             }
 
             Text(w * 0.5f, h - 48f * k, keys, Mathf.RoundToInt(20f * k), new Color(0.88f, 0.86f, 0.80f, 0.72f));
@@ -1146,6 +1307,8 @@ namespace StrayRat
 
         private void DrawToasts(float k)
         {
+            // 进局后提示都在顶部任务框里出；只有还没分到角色（没有任务框）时才在屏幕中间画。
+            if (_guideDrawn) return;
             if (Time.time > _toastUntil || Toasts.Count == 0) return;
 
             int size = Mathf.RoundToInt(24f * k);

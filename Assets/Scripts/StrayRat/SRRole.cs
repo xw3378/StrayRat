@@ -71,6 +71,16 @@ namespace StrayRat
         private readonly NetworkVariable<bool> _eating = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        // 绿黏液：这只老鼠手里有没有一瓶（被抓了也留着，鬼魂照样能倒）。
+        private readonly NetworkVariable<bool> _hasSpill = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        // 猫踩进了绿黏液：这几秒走不了、抓不了。服务器写，猫的拥有者据此把移速压成 0。
+        private readonly NetworkVariable<bool> _stuck = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private float _stuckUntilServer;
+
         // 服务器专用：手里到底拿着哪一块。客户端读了也没用。
         private SRCheese _serverCarried;
 
@@ -102,6 +112,12 @@ namespace StrayRat
 
         /// <summary>正在偷吃：此时不能移动，HUD 会显示进度提示。</summary>
         public bool Eating => _eating.Value;
+
+        /// <summary>手里有一瓶绿黏液（按 F 倒）。</summary>
+        public bool HasSpill => _hasSpill.Value;
+
+        /// <summary>猫被绿黏液黏住：不能走、不能抓。</summary>
+        public bool Stuck => _stuck.Value;
 
         /// <summary>服务器专用：手上那块奶酪。客户端拿到的是 null。</summary>
         public SRCheese ServerCarried => _serverCarried;
@@ -233,6 +249,28 @@ namespace StrayRat
             _stamina.Value = _staminaServer;
         }
 
+        /// <summary>服务器：给 / 收走这只老鼠手里的绿黏液。</summary>
+        public void ServerSetHasSpill(bool has)
+        {
+            if (!IsServer) return;
+            _hasSpill.Value = has;
+        }
+
+        /// <summary>服务器：黏住这只猫若干秒。</summary>
+        public void ServerStick(float seconds)
+        {
+            if (!IsServer) return;
+            _stuckUntilServer = Time.time + Mathf.Max(0f, seconds);
+            _stuck.Value = true;
+            _sprinting.Value = false;
+        }
+
+        public void ServerUnstick()
+        {
+            if (!IsServer) return;
+            _stuck.Value = false;
+        }
+
         /// <summary>服务器：回合开始时把耐力回满。</summary>
         public void ServerResetStamina()
         {
@@ -246,11 +284,14 @@ namespace StrayRat
         {
             if (!IsServer) return;
 
+            if (_stuck.Value && Time.time >= _stuckUntilServer) _stuck.Value = false;
+
             // 冲刺是「申请 → 服务器算耐力 → 客户端读结果」，
             // 所以客户端即使按住 Shift 也没有权力自己变快。
             bool canSprint = _sprintWanted
                              && !_caught.Value
                              && !_eating.Value
+                             && !_stuck.Value
                              && HasRole
                              && SprintMaxSeconds > 0f
                              && _staminaServer > 0.02f;

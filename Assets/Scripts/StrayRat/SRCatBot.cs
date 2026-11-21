@@ -1,5 +1,5 @@
 // @role 单人模式的猫 bot：沿后巷来回踱步；老鼠进了它的视野（锥形 + 不被墙挡）就追，追丢了回到路线上。只在房主机器上跑，抓人走 SRGame 的正常流程。
-// @calls SRGame SRRole SRHud SRLevelDirector
+// @calls SRGame SRRole SRHud SRLevelDirector SRSpill
 // @tune Speed:float:0.3-3:巡逻步速（米/秒）
 // @tune ChaseSpeed:float:1-5:追击速度（米/秒），低于老鼠冲刺 3.9
 // @tune SightDist:float:3-25:视野距离（米）
@@ -28,6 +28,14 @@ namespace StrayRat
     {
         /// <summary>传给 SRGame.ServerCatchRat 的「抓人者」id：bot 没有客户端。</summary>
         public const ulong BotClientId = ulong.MaxValue;
+
+        private float _stuckUntil;
+
+        /// <summary>被绿黏液黏住：这段时间不走、不抓。</summary>
+        public bool Stuck => Time.time < _stuckUntil;
+
+        /// <summary>SRSpill 调用：黏住若干秒。</summary>
+        public void StickFor(float seconds) => _stuckUntil = Time.time + Mathf.Max(0f, seconds);
 
         [Header("Patrol")]
         [Tooltip("巡逻路线（世界坐标），首尾往返。")]
@@ -98,6 +106,7 @@ namespace StrayRat
         /// <summary>回到路线起点、清掉追击状态。开局和每次重开时调用。</summary>
         public void ResetToStart()
         {
+            _stuckUntil = 0f;
             _chasing = false;
             _lost = 0f;
             _wait = 0f;
@@ -126,6 +135,9 @@ namespace StrayRat
             SRLevelDirector director = SRLevelDirector.Instance;
             if (director != null && director.Active && !director.ThreatsLive) return;
             bool blind = director != null && director.Active && director.Invulnerable;
+
+            // 踩进绿黏液：原地黏住，不走也不扑。
+            if (Stuck) return;
 
             SRRole target = NearestLivingRat();
             bool see = !blind && target != null && CanSee(target);
@@ -192,7 +204,7 @@ namespace StrayRat
             }
 
             SRHud hud = SRHud.Instance;
-            if (hud != null) hud.Toast("THE CAT SAW YOU");
+            if (hud != null) hud.Toast("THE CAT SAW YOU. RUN!", SRHud.AlertKind.Danger);
         }
 
         /// <summary>放弃追击，回离自己最近的路点继续踱步。</summary>

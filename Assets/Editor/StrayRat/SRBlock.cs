@@ -31,6 +31,7 @@ namespace StrayRat.EditorTools
         public const float AlleyNear = -19f;
         public const float AlleyFar = -27f;
         public const float AlleyFloorY = 0.05f;    // 后巷 + 庭院石板的高度
+        public const float AlleyWalkWidth = 1.2f;  // 后巷两侧人行道的宽度（和主街一样高 CurbHeight）
         public const float XMin = -26f;
         public const float XMax = 120f;
         public const float CrossX0 = 46f;
@@ -92,6 +93,7 @@ namespace StrayRat.EditorTools
             var rng = new System.Random(20261109);
             _lampSpots.Clear();
             _treeSpots.Clear();
+            AlleyBacks.Clear();
             FoodSpots.Clear();
             SlidingDoors.Clear();
             _openShops = 0;
@@ -99,6 +101,7 @@ namespace StrayRat.EditorTools
 
             BuildStreet(root.transform, m);
             BuildBuildings(root.transform, m, rng);
+            BuildAlleyWalks(root.transform, m);
             BuildSkyline(root.transform, m);
             BuildLamps(root.transform, m);
             BuildTrees(root.transform, m, rng);
@@ -619,6 +622,79 @@ namespace StrayRat.EditorTools
                      new Vector3(x1, h, z1), new Vector3(x1, h, z0), 2f, Vector3.right);
         }
 
+        // ═══════════════════════════════════════════════════════ 后巷人行道
+        /// <summary>南排 A 每栋楼的后墙：x = 起点 x，y = 终点 x，z = 后墙 z。House 生成时记录。</summary>
+        public static readonly List<Vector3> AlleyBacks = new List<Vector3>();
+
+        // 南侧（B 排门口）不铺人行道的两段：储物间（x 31 ± 2.5，墙厚 0.4）和老鼠洞（x 108）连同两根拉杆。
+        private static readonly Vector2[] FarWalkGaps = { new Vector2(28.2f, 33.8f), new Vector2(103.5f, 112.5f) };
+
+        /// <summary>
+        /// x 区间 [xa, xb] 里南排 A 后墙最靠巷子的那个 z（楼越深越小）。没有楼（庭院、横街）时返回 AlleyNear。
+        /// 垃圾箱、木箱都按这个往巷子里让，楼深楼浅都不会压进墙里或人行道上。
+        /// </summary>
+        public static float AlleyBackAt(float xa, float xb)
+        {
+            float z = AlleyNear;
+            foreach (Vector3 b in AlleyBacks)
+            {
+                if (b.y <= xa || b.x >= xb) continue;
+                z = Mathf.Min(z, b.z);
+            }
+            return z;
+        }
+
+        /// <summary>
+        /// 后巷两侧的人行道：
+        /// - 北侧沿南排 A 每栋楼的后墙铺 1.2 米（楼深楼浅各不相同，所以一栋一段，台阶跟着墙面错开）；
+        /// - 南侧沿 B 排门口铺 1.2 米，横街两边、储物间、老鼠洞那几段让开。
+        /// 和主街人行道同高（CurbHeight），老鼠、猫都能直接走上去。
+        /// </summary>
+        private static void BuildAlleyWalks(Transform parent, MatSet m)
+        {
+            var kit = new MeshKit();
+            var col = new GameObject("AlleyWalkColliders");
+            col.transform.SetParent(parent, false);
+
+            foreach (Vector3 b in AlleyBacks)
+            {
+                float z1 = b.z;
+                float z0 = b.z - AlleyWalkWidth;
+                Sidewalk(kit, m, b.x, b.y, z0, z1);
+                AddSlab(col.transform, b.x, b.y, z0, z1);
+            }
+
+            float fz0 = AlleyFar;
+            float fz1 = AlleyFar + AlleyWalkWidth;
+            FarWalk(kit, m, col.transform, XMin, CrossX0 - CrossWalkWidth, fz0, fz1);
+            FarWalk(kit, m, col.transform, CrossX1 + CrossWalkWidth, XMax, fz0, fz1);
+
+            var go = new GameObject("AlleyWalks");
+            go.transform.SetParent(parent, false);
+            SaveMesh(kit.Apply(go), "AlleyWalks");
+        }
+
+        private static void FarWalk(MeshKit kit, MatSet m, Transform col, float x0, float x1, float z0, float z1)
+        {
+            float start = x0;
+            foreach (Vector2 gap in FarWalkGaps)
+            {
+                if (gap.y <= start || gap.x >= x1) continue;
+                if (gap.x > start)
+                {
+                    Sidewalk(kit, m, start, gap.x, z0, z1);
+                    AddSlab(col, start, gap.x, z0, z1);
+                }
+                start = Mathf.Max(start, gap.y);
+            }
+
+            if (x1 > start)
+            {
+                Sidewalk(kit, m, start, x1, z0, z1);
+                AddSlab(col, start, x1, z0, z1);
+            }
+        }
+
         private static void AddSlab(Transform parent, float x0, float x1, float z0, float z1, float h = CurbHeight)
         {
             if (x1 - x0 < 0.05f || z1 - z0 < 0.05f) return;
@@ -651,8 +727,10 @@ namespace StrayRat.EditorTools
             Row(kit, m, cols.transform, rng, CrossX1 + CrossWalkWidth, XMax, SouthFront, 1, false);
 
             // 后巷南排 B：立面朝 +Z，更矮更糙
-            Row(kit, m, cols.transform, rng, XMin, CrossX0, AlleyFar, 1, true);
-            Row(kit, m, cols.transform, rng, CrossX1, XMax, AlleyFar, 1, true);
+            // 和南排 A 一样要给横街两侧的人行道让位：原来一直盖到 CrossX0 / CrossX1（车道边），
+            // 楼直接压在人行道上 —— 后巷往南那一段横街看起来就「没有人行道」。
+            Row(kit, m, cols.transform, rng, XMin, CrossX0 - CrossWalkWidth, AlleyFar, 1, true);
+            Row(kit, m, cols.transform, rng, CrossX1 + CrossWalkWidth, XMax, AlleyFar, 1, true);
 
             var go = new GameObject("Buildings");
             go.transform.SetParent(parent, false);
@@ -724,6 +802,8 @@ namespace StrayRat.EditorTools
             Vector3 right = Vector3.Cross(Vector3.up, outN);
             float zBack = frontZ - facing * depth;
             float zc = (frontZ + zBack) * 0.5f;
+            // 店铺单元夹在两栋普通楼之间：用 0.6 厘米的错位（普通楼是 0 / 1.2 厘米），永远不和邻居共面。
+            const float zf = 0.006f;
 
             const float inset = 0.36f;
             float inHalf = (depth - inset * 2f) * 0.5f;
@@ -743,14 +823,22 @@ namespace StrayRat.EditorTools
 
             // ── 勒脚 / 檐口 / 女儿墙 / 屋面 ──
             kit.Use(m.granite);
-            kit.Box(new Vector3(x0 + 0.28f, 0.30f, zc + facing * 0.035f),
-                    new Vector3(0.62f, 0.60f, depth + 0.07f), 2.2f);
-            kit.Box(new Vector3(x1 - 0.28f, 0.30f, zc + facing * 0.035f),
-                    new Vector3(0.62f, 0.60f, depth + 0.07f), 2.2f);
+            // 勒脚背面原来正好落在后墙上（z-fighting），前后都多凸出几公分。
+            float plinthFront = frontZ + facing * (0.07f + zf);
+            float plinthBack = zBack - facing * (0.07f + zf);
+            float plinthZ = (plinthFront + plinthBack) * 0.5f;
+            float plinthDepth = Mathf.Abs(plinthFront - plinthBack);
+            kit.Box(new Vector3(x0 + 0.28f, 0.30f, plinthZ),
+                    new Vector3(0.62f, 0.60f, plinthDepth), 2.2f);
+            kit.Box(new Vector3(x1 - 0.28f, 0.30f, plinthZ),
+                    new Vector3(0.62f, 0.60f, plinthDepth), 2.2f);
 
+            // 檐口同理：背面原来贴着后墙最上面 32 公分，相邻两栋同高时正面、底面也重合。
             kit.Use(m.trim);
-            kit.Box(new Vector3(cx, H - 0.16f, zc + facing * 0.10f),
-                    new Vector3(w + 0.30f, 0.32f, depth + 0.20f), 1.6f);
+            float corniceFront = frontZ + facing * (0.20f + zf);
+            float corniceBack = zBack - facing * (0.10f + zf);
+            kit.Box(new Vector3(cx, H - 0.16f - zf, (corniceFront + corniceBack) * 0.5f),
+                    new Vector3(w + 0.30f + zf * 2f, 0.32f, Mathf.Abs(corniceFront - corniceBack)), 1.6f);
 
             kit.Use(wall);
             kit.Box(new Vector3(cx, H + 0.26f, frontZ - facing * 0.15f), new Vector3(w, 0.52f, 0.30f), 2.4f);
@@ -1858,13 +1946,17 @@ namespace StrayRat.EditorTools
             for (int i = 0; i < n; i++)
             {
                 if (cuts[i + 1] - cuts[i] < 3.4f) continue;
-                House(kit, m, colRoot, rng, cuts[i], cuts[i + 1], frontZ, facing, backRow);
+                House(kit, m, colRoot, rng, cuts[i], cuts[i + 1], frontZ, facing, backRow, i);
             }
         }
 
         private static void House(MeshKit kit, MatSet m, Transform colRoot, System.Random rng,
-                                  float x0, float x1, float frontZ, int facing, bool backRow)
+                                  float x0, float x1, float frontZ, int facing, bool backRow, int index = 0)
         {
+            // 防 z-fighting（两个面完全重合时，GPU 每帧随机挑一个画 → 走动时墙面闪烁、花纹乱跳）：
+            // 相邻两栋楼的勒脚 / 檐口会左右各伸出几公分互相叠住，正面又在同一个平面上。
+            // 隔一栋往外多推 1.2 厘米，相邻两栋就永远不共面。
+            float zf = (index & 1) * 0.012f;
             float w = x1 - x0;
             float cx = (x0 + x1) * 0.5f;
 
@@ -1876,6 +1968,11 @@ namespace StrayRat.EditorTools
 
             float zBack = frontZ - facing * depth;
             float zc = (frontZ + zBack) * 0.5f;
+            // 南排 A 的楼背朝后巷，进深各不相同：记下每栋的后墙，后巷人行道沿着它铺。
+            if (!backRow && facing == 1 && Mathf.Approximately(frontZ, SouthFront))
+            {
+                AlleyBacks.Add(new Vector3(x0, x1, zBack));
+            }
             Vector3 outN = new Vector3(0f, 0f, facing);
             Material wall = PickWall(m, rng, backRow);
 
@@ -1904,26 +2001,35 @@ namespace StrayRat.EditorTools
             }
 
             // ① 勒脚（店面那层得让开洞口，否则整间铺子地上压着一块 60 公分高的石头）
+            // 原来勒脚的背面正好落在 zBack，和背立面那块墙完全重合 —— 后巷里每面后墙
+            // 最下面 60 公分（正好是老鼠的视线高度）都在闪。现在前后都比墙面多凸出几公分。
             kit.Use(m.granite);
+            float plinthFront = frontZ + facing * (0.07f + zf);
+            float plinthBack = zBack - facing * (0.07f + zf);
+            float plinthZ = (plinthFront + plinthBack) * 0.5f;
+            float plinthDepth = Mathf.Abs(plinthFront - plinthBack);
             if (shop)
             {
-                kit.Box(new Vector3(x0 + 0.28f, 0.30f, zc + facing * 0.035f),
-                        new Vector3(0.62f, 0.60f, depth + 0.07f), 2.2f);
-                kit.Box(new Vector3(x1 - 0.28f, 0.30f, zc + facing * 0.035f),
-                        new Vector3(0.62f, 0.60f, depth + 0.07f), 2.2f);
+                kit.Box(new Vector3(x0 + 0.28f, 0.30f, plinthZ),
+                        new Vector3(0.62f, 0.60f, plinthDepth), 2.2f);
+                kit.Box(new Vector3(x1 - 0.28f, 0.30f, plinthZ),
+                        new Vector3(0.62f, 0.60f, plinthDepth), 2.2f);
                 kit.Box(new Vector3(cx, 0.30f, frontZ + facing * 0.20f),
                         new Vector3(w, 0.60f, 0.66f), 2.2f);
             }
             else
             {
-                kit.Box(new Vector3(cx, 0.30f, zc + facing * 0.035f),
-                        new Vector3(w + 0.07f, 0.60f, depth + 0.07f), 2.2f);
+                kit.Box(new Vector3(cx, 0.30f, plinthZ),
+                        new Vector3(w + 0.07f + zf * 2f, 0.60f, plinthDepth), 2.2f);
             }
 
             // ② 檐口
+            // 檐口同理：背面原来贴着后墙最上面 32 公分，相邻两栋同高时正面、底面也重合。
             kit.Use(m.trim);
-            kit.Box(new Vector3(cx, H - 0.16f, zc + facing * 0.10f),
-                    new Vector3(w + 0.30f, 0.32f, depth + 0.20f), 1.6f);
+            float corniceFront = frontZ + facing * (0.20f + zf);
+            float corniceBack = zBack - facing * (0.10f + zf);
+            kit.Box(new Vector3(cx, H - 0.16f - zf, (corniceFront + corniceBack) * 0.5f),
+                    new Vector3(w + 0.30f + zf * 2f, 0.32f, Mathf.Abs(corniceFront - corniceBack)), 1.6f);
 
             // ③ 女儿墙
             kit.Use(wall);
@@ -2895,7 +3001,10 @@ namespace StrayRat.EditorTools
             for (float x = XMin + 9f; x < XMax - 6f; x += 21f)
             {
                 if (x > CrossX0 - 2f && x < CrossX1 + 2f) continue;
-                var dp = new Vector3(x, 0.05f, AlleyNear - 1.4f);
+                // 垃圾箱摆在北侧人行道的路缘外面（巷子地面上），背后就是人行道和楼的后墙：
+                // 老鼠可以沿人行道钻到箱子后面，从巷子中间看过去被箱子整个挡住。
+                float back = AlleyBackAt(x - 1.0f, x + 1.0f);
+                var dp = new Vector3(x, 0.05f, back - AlleyWalkWidth - 0.6f);
                 Dumpster(kit, m, dp);
                 // 一直落到地面：车轮下那 10 公分的缝不让老鼠钻，也不让猫从底下看穿。
                 AddPropCollider(propCols.transform, "DumpsterCol", dp + new Vector3(0f, 0.615f, 0f), new Vector3(1.95f, 1.23f, 1.10f));
@@ -2908,7 +3017,10 @@ namespace StrayRat.EditorTools
                 if (x > 100f) continue;
                 kit.Use(m.wood);
                 float s = 0.55f + (float)rng.NextDouble() * 0.3f;
-                float az = Mathf.Lerp(AlleyFar + 1.8f, AlleyNear - 1.8f, (float)rng.NextDouble());
+                // 只放在两条人行道之间的巷子路面上，离路缘再留 30 公分。
+                float azMin = AlleyFar + AlleyWalkWidth + 0.3f + s * 0.5f;
+                float azMax = AlleyBackAt(x - s, x + s) - AlleyWalkWidth - 0.3f - s * 0.5f;
+                float az = Mathf.Lerp(azMin, Mathf.Max(azMin, azMax), (float)rng.NextDouble());
                 kit.Box(new Vector3(x, 0.05f + s * 0.5f, az), new Vector3(s, s, s), 1.2f);
                 AddPropCollider(propCols.transform, "CrateCol", new Vector3(x, 0.05f + s * 0.5f, az), new Vector3(s, s, s));
             }

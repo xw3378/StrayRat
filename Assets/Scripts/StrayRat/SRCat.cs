@@ -67,6 +67,7 @@ namespace StrayRat
         {
             if (!IsOwner) return;
             if (_role == null || !_role.IsCat) return;
+            if (_role.Stuck) return;   // 黏在绿黏液里：扑不出去
 
             if (Input.GetMouseButtonDown(0) && Time.time >= _readyAt)
             {
@@ -81,7 +82,7 @@ namespace StrayRat
             if (!IsServer) return;
 
             // 三条校验，对应作业里 Request 那一页：是不是猫、冷却过了没、老鼠在不在范围内。
-            if (!_role.IsCat || _role.Caught) return;
+            if (!_role.IsCat || _role.Caught || _role.Stuck) return;
             if (Time.time < _serverReadyAt) return;
 
             SRRole best = null;

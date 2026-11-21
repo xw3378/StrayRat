@@ -103,6 +103,9 @@ namespace StrayRat
 
                 // 偷吃的那一秒多站住不动：食物给的是耐力，代价是这一秒的机动性。
                 if (_role != null && _role.Eating) speed = 0f;
+
+                // 猫踩进绿黏液：这几秒原地动不了（还能转头看）。
+                if (_role != null && _role.Stuck) speed = 0f;
                 return speed;
             }
         }
@@ -162,7 +165,7 @@ namespace StrayRat
             bool isCat = _role != null && _role.IsCat;
             float accel = isCat ? catAcceleration : ratAcceleration;
             Vector3 targetVelocity = move * speed;
-            if (_role != null && _role.Eating) _planarVelocity = Vector3.zero;
+            if (_role != null && (_role.Eating || _role.Stuck)) _planarVelocity = Vector3.zero;
             else _planarVelocity = Vector3.MoveTowards(_planarVelocity, targetVelocity, accel * Time.deltaTime);
 
             if (_controller != null && _controller.enabled)

@@ -327,7 +327,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 1951361463
+  GlobalObjectIdHash: 274157517
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -387,8 +387,10 @@ MonoBehaviour:
   catBody: {fileID: 599494184253495506}
   carryVisual: {fileID: 3287991407162137634}
   sprintMaxSeconds: 3.5
+  ratStaminaMultiplier: 0.7
   sprintRegenPerSecond: 0.7
-  ghostColor: {r: 0.75, g: 0.85, b: 1, a: 1}
+  ghostColor: {r: 0.92, g: 0.96, b: 1, a: 1}
+  ghostAlpha: 0.22
 --- !u!114 &6806200143550696746
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -404,6 +406,10 @@ MonoBehaviour:
   ratSpeed: 2.6
   catSpeed: 3.1
   sprintMultiplier: 1.5
+  ratSprintVsCat: 1.3
+  ratAcceleration: 30
+  catAcceleration: 12
+  catTurnMultiplier: 0.8
   ghostSpeedMultiplier: 1.1
   carrySpeedMultiplier: 0.82
   lookSensitivity: 2.6
@@ -432,6 +438,8 @@ MonoBehaviour:
   smellCooldown: 6
   smellSeconds: 1.4
   scentColor: {r: 1, g: 0.92, b: 0.35, a: 0.9}
+  trailScreenHeight: 0.2
+  sewerScentColor: {r: 0.55, g: 0.28, b: 0.08, a: 0.95}
 --- !u!114 &9109751403649216600
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -533,8 +541,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   referenceSpeed: 2.6
-  maxPlaybackRate: 2.2
+  maxPlaybackRate: 2.6
   stopSpeed: 0.08
+  standWhenIdle: 1
+  idleBlendSpeed: 10
 --- !u!1 &8886311153637642922
 GameObject:
   m_ObjectHideFlags: 0
@@ -851,7 +861,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e73e8072b99e60d47995b5fd5a1e2b06, type: 3}
       propertyPath: m_LocalPosition.x
-      value: -0.005511664
+      value: -0.0055116657
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e73e8072b99e60d47995b5fd5a1e2b06, type: 3}
       propertyPath: m_LocalPosition.y

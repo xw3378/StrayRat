@@ -137,3 +137,52 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `SRHud`: the ghost player sees a faint white haze over the whole screen with a whiter edge; the ghost banner says NO RESPAWN THIS ROUND.
   - `SRRatAnim`: when standing still the bones blend back to the model's bind pose (its standing shape) instead of freezing on frame 1 of the run cycle (`standWhenIdle`, `idleBlendSpeed`). Max playback rate raised to 2.6 for the faster sprint.
 - Result: Verb unchanged. Win/loss rule text unchanged (cat still wins when both rats are ghosts), but losing a rat is now permanent for the round, so the cat's win gets easier and the surviving rat carries the round alone. Chases now favour the rat in bursts (sharp turns, short fast sprint) and the cat over distance (higher base speed, longer stamina).
+
+## Interaction 012 — Green spill trap (and Join screen fix)
+
+- Date: 2026-11-21
+- Who asked: student
+- Request: One well-hidden collectible per level that the rat can pick up and use at any time to slow the cat: once dropped, the cat is stuck for 2 s inside a 2 m radius while rats can still move, shown as a bright green liquid spill. Also lower the Join Game text so it doesn't overlap the title block.
+- Decisions (asked the student): lingering trap (spill stays ~6 s, first cat to step in is stuck 2 s, then it's used up); one pickup per multiplayer round, first rat to find it gets it; a rat keeps the spill when caught, so a ghost can still pour it; F to pour.
+- What changed:
+  - New `SRSpill` (attached to the SRGame object at runtime, no scene rebuild needed). Hiding spots: Street 1 behind the west-alley dumpster at x 4; Street 2 under the west-end bench on the north sidewalk; Street 3 behind the dumpster next to the courtyard exit; multiplayer behind the far-west alley dumpster. Fridge levels get none (no cat there). Living rats pick it up by touching the small green bottle (faint green glow); F pours a 2 m irregular bright-green puddle with a brighter rim marking the trap edge and a green glow.
+  - `SRGame` holds the bottle state (available + position) and the spill RPCs; the bottle resets with each level / round (`ServerApplyCheeseSet`). `SRRole` adds `HasSpill` and `Stuck`. `SRMover` zeroes a stuck cat's movement (it can still look around); `SRCat` and `SRCatBot` can't catch while stuck. `SRHud` shows "GREEN SPILL · PRESS F", the F hint, pickup / pour / trap toasts, and "STUCK IN THE GREEN SPILL" for the cat player.
+  - Lobby: Join form moved from 65% / 71% to 70% / 76% of screen height so it clears the credits line.
+- Result: New rat verb: pour a spill (one use per level / round). Win/loss unchanged. Gives a rat being chased one guaranteed escape if it can lead the cat into the puddle, and rewards exploring the alley / sidewalk corners.
+
+## Interaction 013 — Alerts flash in the top task box
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: Instead of pop-up text in the middle of the screen, show it in the top task box, flashing a colour; e.g. when the cat sees the rat the box flashes red and says "The cat saw you. Run!" for 6 seconds, then goes back to the task.
+- What changed: `SRHud.Toast` now takes an alert kind (Info = yellow, Danger = red, Good = green, Spill = bright green). In game the NEXT panel becomes an ALERT panel: it blinks the colour three times, keeps a light tint, shows the message (text after "·" goes on the small second line), and fades back to the normal task after `alertSeconds` (6 s). The newest alert replaces the previous one. The middle-of-screen strip is only used before a role is assigned. Cat bot spotting now says THE CAT SAW YOU. RUN! in red; health loss, death and ghost messages are red; cheese messages green; spill messages bright green. A stuck cat player sees a green STUCK IN THE GREEN SPILL panel for exactly as long as it is stuck (replaces the old middle prompt); rats' "THE CAT IS STUCK" alert lasts only as long as the cat is stuck.
+- Result: Verb and win/loss unchanged. Warnings appear where the player already looks for what to do next, and the cat-spotted warning reads instantly from colour alone.
+
+## Interaction 014 — Ghost prompt in the top box (red, then white) with ghost tasks
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: The ghost prompt should flash red before turning white, and explain what ghosts should do.
+- What changed: `SRHud` no longer draws the mid-screen "YOU ARE A GHOST" banner. When your rat is caught the top task box flashes red for 2 s (CAUGHT · YOU WERE CAUGHT · YOU ARE A GHOST NOW · NO RESPAWN THIS ROUND), then fades to white over 0.6 s and stays white (label GHOST) for the rest of the round. Its text is now a context task (`GhostTask`): holding the green spill → pour it in the cat's path; within 3 m of a lever → pull it for your partner; otherwise → scout for your partner (Q mark cheese, T warn, R sniff); no living rat left → round almost over. The right-hand line shows the partner's distance / direction, or turns red with "CAT IS N M FROM RAT X" when the cat is within 10 m of the partner. Other alerts still flash over it and then return to white.
+- Result: Verb and win/loss unchanged. A caught player immediately understands the change and gets a concrete job instead of a list of keys.
+
+## Interaction 015 — Cross-street sidewalks south of the back alley
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: Some areas, mostly around the back alley, are missing a sidewalk.
+- What changed: `SRBlock.BuildBuildings` built the far alley row (row B) right up to the cross-street road edge (x 46 / 56), so its houses sat on top of both cross-street sidewalks south of the alley. Row B now stops at the sidewalks (x 42.5 / 59.5), the same as the near row. Needs `Stray Rat/Build Scene (3P)` to rebuild the scene; because the block generator shares one random seed, row-B house sizes and the random back-alley crate positions will come out slightly different.
+- Result: Verb and win/loss unchanged. The cross street keeps its sidewalks on both sides all the way past the alley.
+
+## Interaction 016 — Back-alley sidewalks and flickering walls
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: Add sidewalks to the back alley that cover every building size; walls look glitchy when walking past them — find the cause.
+- What changed:
+  - `SRBlock.BuildAlleyWalks` (new): 1.2 m raised sidewalks (same height as the street curbs) on both alley sides. North side: one segment per south-row house, laid along that house's actual back wall, so deep and shallow houses each get a walk and the curb steps where depths change. South side: along the row-B fronts, with gaps at the storage room and the mouse hole. Colliders added.
+  - Dumpsters now sit just outside the north curb of the house behind them (`AlleyBackAt`), so they never end up inside a deep house; crates only spawn on the alley lane between the two curbs.
+  - `SRSpill`: "behind the dumpster" hiding spots now find the actual dumpster at that x at runtime and put the bottle on the sidewalk between it and the wall.
+  - Flicker fix (z-fighting): house plinths and cornices ended exactly on the back-wall plane, and neighbouring houses' plinths / cornices overlapped on the same front plane. Plinths and cornices now stick a few cm past the back wall, and every other house pushes them out 1.2 cm more so neighbours are never coplanar.
+  - Needs `Stray Rat/Build Scene (3P)`.
+- Result: Verb and win/loss unchanged. The alley reads as a street with walkways; the bottom 60 cm of the alley walls (rat eye height) and the roof cornices no longer flicker.

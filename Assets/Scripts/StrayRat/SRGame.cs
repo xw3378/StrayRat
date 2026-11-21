@@ -1,5 +1,5 @@
 // @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、判定胜负并自动重开。
-// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector
+// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill
 // @tune RespawnGhosts:bool::鬼魂会不会重生（默认 false：被抓后一直是鬼魂直到回合结束）
 // @tune GhostSeconds:float:3-40:只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒）
 // @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
@@ -68,6 +68,14 @@ namespace StrayRat
 
         private bool _singlePlayer;
         private SRLevelDirector _director;
+        private SRSpill _spill;
+
+        // 绿黏液瓶子：这一关 / 这一回合还在不在地上、在哪。服务器写，所有机器据此画瓶子。
+        private readonly NetworkVariable<bool> _spillAvailable = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly NetworkVariable<Vector3> _spillPos = new NetworkVariable<Vector3>(
+            Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         /// <summary>SRCheese.levelMask 的这一位 = 联机那一局用的奶酪。</summary>
         public const int MultiplayerCheeseBit = 1 << 6;
@@ -106,11 +114,17 @@ namespace StrayRat
         public float RestartSeconds => restartSeconds;
         public float GhostSeconds => ghostSeconds;
         public bool SinglePlayer => _singlePlayer;
+        public bool SpillPickupAvailable => _spillAvailable.Value;
+        public Vector3 SpillPickupPos => _spillPos.Value;
 
         private void Awake()
         {
             Instance = this;
             _director = GetComponent<SRLevelDirector>();
+
+            // 绿黏液不是网络对象，挂在 SRGame 身上借它的网络变量和 RPC（这样不用重跑 SRBuild）。
+            _spill = GetComponent<SRSpill>();
+            if (_spill == null) _spill = gameObject.AddComponent<SRSpill>();
         }
 
         public override void OnNetworkSpawn()
@@ -523,6 +537,61 @@ namespace StrayRat
             _cheeseLeft.Value = total;
             _scoreA.Value = 0;
             _scoreB.Value = 0;
+
+            // 换关 / 重开：绿黏液瓶子也跟着放回这一关的藏点。
+            if (_spill != null) _spill.ServerResetForMask(mask);
+        }
+
+        // ── 绿黏液：SRSpill 通过这几个方法写网络状态、发 RPC ──────────────
+        public void ServerSetSpillPickup(bool available, Vector3 position)
+        {
+            if (!IsServer) return;
+            _spillPos.Value = position;
+            _spillAvailable.Value = available;
+        }
+
+        public void ServerSpillPicked(ulong ratClientId, string ratLabel)
+        {
+            if (IsServer && IsSpawned) SpillPickedClientRpc(ratClientId, ratLabel);
+        }
+
+        public void ServerSpillPoured(int id, Vector3 position, float radius, ulong ratClientId, string ratLabel)
+        {
+            if (IsServer && IsSpawned) SpillPouredClientRpc(id, position, radius, ratClientId, ratLabel);
+        }
+
+        public void ServerSpillTrapped(int id, string who, float seconds)
+        {
+            if (IsServer && IsSpawned) SpillTrappedClientRpc(id, who, seconds);
+        }
+
+        public void ServerSpillCleared(int id)
+        {
+            if (IsServer && IsSpawned) SpillClearedClientRpc(id);
+        }
+
+        [ClientRpc]
+        private void SpillPickedClientRpc(ulong ratClientId, string ratLabel)
+        {
+            if (_spill != null) _spill.ClientPicked(ratClientId, ratLabel);
+        }
+
+        [ClientRpc]
+        private void SpillPouredClientRpc(int id, Vector3 position, float radius, ulong ratClientId, string ratLabel)
+        {
+            if (_spill != null) _spill.ClientPoured(id, position, radius, ratClientId, ratLabel);
+        }
+
+        [ClientRpc]
+        private void SpillTrappedClientRpc(int id, string who, float seconds)
+        {
+            if (_spill != null) _spill.ClientTrapped(id, who, seconds);
+        }
+
+        [ClientRpc]
+        private void SpillClearedClientRpc(int id)
+        {
+            if (_spill != null) _spill.ClientCleared(id);
         }
 
         /// <summary>服务器：把某个玩家瞬移到指定位置和朝向。</summary>
@@ -642,7 +711,7 @@ namespace StrayRat
             NetworkManager manager = NetworkManager.Singleton;
             if (hud != null && manager != null && manager.LocalClientId == ratClientId)
             {
-                hud.Toast("CHEESE");
+                hud.Toast("CHEESE", SRHud.AlertKind.Good);
             }
         }
 
@@ -656,14 +725,14 @@ namespace StrayRat
             bool mine = manager != null && manager.LocalClientId == ratClientId;
 
             // 猫也要知道「有人叼着奶酪在跑」—— 那是最好的出手时机。
-            hud.Toast(mine ? "CHEESE PICKED UP — TAKE IT TO THE SEWER" : "A RAT HAS THE CHEESE");
+            hud.Toast(mine ? "CHEESE PICKED UP  ·  TAKE IT TO THE SEWER" : "A RAT HAS THE CHEESE", SRHud.AlertKind.Good);
         }
 
         [ClientRpc]
         private void CheeseStoredClientRpc(string label, int left)
         {
             SRHud hud = SRHud.Instance;
-            if (hud != null) hud.Toast("CHEESE STORED  ·  " + left + " LEFT");
+            if (hud != null) hud.Toast("CHEESE STORED  ·  " + left + " LEFT", SRHud.AlertKind.Good);
         }
 
         /// <summary>服务器 → 所有人：谁在店里偷吃了东西。猫也能看到，于是"有人进店了"就成了情报。</summary>

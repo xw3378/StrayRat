@@ -1,6 +1,6 @@
 // @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 同时排出两条气味线（黄色→最近奶酪，深棕橙→最近井盖/下水道）；跑动时上报脚步声。
 //       死了变成鬼魂后：收不了奶酪，但仍然能 R 嗅、能 Q 报点、能聊天，猫也抓不到它。
-// @calls SRRole SRMover SRGame SRCheese SRCat SRHud SRManhole SRSewerAtmosphere
+// @calls SRRole SRMover SRGame SRCheese SRCat SRHud SRManhole SRSewerAtmosphere SRSpill
 // @tune PickupRange:float:0.5-4:收奶酪判定距离（米）
 // @tune InteractRange:float:0.5-5:拉杆判定距离（米）
 // @tune SoundInterval:float:0.2-2:脚步声上报间隔（秒），越小猫听得越勤
@@ -95,6 +95,9 @@ namespace StrayRat
 
             if (Input.GetKeyDown(KeyCode.E)) TryContext();
             if (Input.GetKeyDown(KeyCode.R)) TrySmell();
+
+            // F：倒绿黏液。手里有才发请求；活着、当鬼魂都能倒。
+            if (Input.GetKeyDown(KeyCode.F) && _role.HasSpill) RequestPourSpillServerRpc();
 
             // 鬼魂专属：把最近的奶酪位置报给还活着的那只老鼠（服务器负责找、负责转发）。
             // 活着的老鼠按 Q 没有任何效果 —— 侦察是死掉才换来的能力。
@@ -323,6 +326,13 @@ namespace StrayRat
             if (Vector3.Distance(cat.transform.position, position) > soundHearRange) return;
 
             cat.NotifySound(position, Mathf.Clamp01(loudness));
+        }
+
+        [ServerRpc]
+        private void RequestPourSpillServerRpc()
+        {
+            SRSpill spill = SRSpill.Instance;
+            if (spill != null) spill.ServerPour(_role);
         }
 
         // ── R：气味线，只在自己屏幕上 ───────────────────────────────────

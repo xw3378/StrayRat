@@ -130,7 +130,7 @@ namespace StrayRat
 
             _phase = Phase.Playing;
             SRHud hud = SRHud.Instance;
-            if (hud != null) hud.Toast(cfg.Name + "  —  FIND " + cfg.Cheese + " CHEESE");
+            if (hud != null) hud.Toast(cfg.Name + "  ·  FIND " + cfg.Cheese + " CHEESE");
             Debug.Log("[SR] 载入 " + cfg.Name + "（奶酪 " + cfg.Cheese + "，猫 " + cfg.Cats + "）");
         }
 
@@ -174,7 +174,7 @@ namespace StrayRat
                 // 街区最后一关：收齐不是过关，而是点亮老鼠洞（还得先开洞前的闸门）。
                 _hole.SetLit(true);
                 SRHud hud = SRHud.Instance;
-                if (hud != null) hud.Toast("THE MOUSE HOLE IS OPEN  —  END OF THE ALLEY");
+                if (hud != null) hud.Toast("THE MOUSE HOLE IS OPEN  ·  END OF THE ALLEY", SRHud.AlertKind.Good);
                 Debug.Log("[SR] 街区第 3 关收齐 —— 老鼠洞亮了");
                 return;
             }
@@ -192,7 +192,7 @@ namespace StrayRat
         {
             Hp = Mathf.Max(0, Hp - SRLevels.Damage);
             SRHud hud = SRHud.Instance;
-            if (hud != null) hud.Toast(why + "  -" + SRLevels.Damage);
+            if (hud != null) hud.Toast(why + "  ·  -" + SRLevels.Damage + " HEALTH", SRHud.AlertKind.Danger);
             Debug.Log("[SR] " + why + "，血量 " + Hp + "/" + SRLevels.StartHp);
 
             if (Hp <= 0)
