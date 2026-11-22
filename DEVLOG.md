@@ -186,3 +186,76 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - Flicker fix (z-fighting): house plinths and cornices ended exactly on the back-wall plane, and neighbouring houses' plinths / cornices overlapped on the same front plane. Plinths and cornices now stick a few cm past the back wall, and every other house pushes them out 1.2 cm more so neighbours are never coplanar.
   - Needs `Stray Rat/Build Scene (3P)`.
 - Result: Verb and win/loss unchanged. The alley reads as a street with walkways; the bottom 60 cm of the alley walls (rat eye height) and the roof cornices no longer flicker.
+
+## Interaction 017 — Enterable stores: 3 per level, rats only, scent through the door
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: Store entrances were bugged (rats couldn't get in). Rats can enter, cats can't (too big). Only 3 enterable stores per level, a different 3 each time: one holds the cat-stopping green spill, two hold cheese (in the middle of the store for now). Cheese stores should show a visual hint by having the cheese smell flow out through the entrance; the spill store gets no smell and no obvious hint.
+- Cause of the bug: every street-front shop had a glass door drawn on its facade, but the door bottom sat on top of a 60 cm stone plinth (`Storefront` used the 0.60 m window sill as the door bottom) and the whole house had one solid `BoxCollider`, so the doors looked enterable but were walls. Only the supermarket and butcher were really hollow, and cats could walk in there too.
+- What changed:
+  - `SRBlock`: street-front shop doors now come down to the shop floor (0.175 m), with the plinth / sill / bottom trim split at the door, a threshold stone and floor patch through the wall. Those houses now get hollow ground-floor colliders (walls, glass front with a door hole, lintel, floor, plus colliders for the shelves / counter / window displays inside). Window displays leave a lane behind the door, and a counter that would block the door in a narrow shop moves to the far side (same random sequence, so the rest of the street layout doesn't change). Every shop, supermarket and butcher included, is registered in `SRBlock.Stores`.
+  - `SRBuild.BuildStores` (new): per store, a separate glass door leaf with a collider (hinge, kick plate, lower / upper glass, push bar), a "cat bar" collider just outside the door, and an `SRStore`. For the supermarket and butcher it takes over the sliding door and adds a full-door blocker plus two "jam" plates.
+  - `SRStore` (new): three modes per store. Closed: door shut. Cheese: the door swings ajar 24° (about a 0.5 m gap), and 3 yellow scent wisps drift from the cheese out through the door onto the sidewalk (rats and spectators only, never the cat). Spill: the door looks shut, but its kick plate and lower pane are missing (a 0.42 m slot a rat can crawl under) and a few glass shards lie inside. There's no scent. The sliding doors only open a 0.44 m crack, only for rats, and the spill one only when a rat is right at the door. Rats ignore the cat bar (`Physics.IgnoreCollision`, refreshed every 0.3 s); cats, player or bot, are blocked.
+  - `SRGame`: new `_storeLayout` NetworkVariable. Every street level / multiplayer round, `ServerApplyCheeseSet` picks 3 new stores (none repeated from the last pick, kept 14 m apart when possible), puts every cheese back at its scene position, then moves two of that level's cheeses into the two cheese stores (sidewalk cheeses first, the storage-room and mouse-hole cheeses last). Cheese totals per level are unchanged. Fridge levels close all stores.
+  - `SRSpill`: the bottle goes to the centre of the spill store (falls back to the old hiding spots if no store is open).
+  - `SRCheese`: position is now a NetworkVariable (late joiners see moved / dropped cheese in the right place), and cheese returns home on level change / restart. A cheese dropped by a caught rat used to stay where it fell into the next round.
+  - `SRRat`: the R cheese trail goes to the door first, then through it, when the nearest cheese is inside a store and the rat is outside.
+  - `SRCatBot`: won't step into a store, and turns around on patrol. It loses sight of a rat hiding inside and gives up.
+  - `SRAutoDoor`: `locked`, `ratsOnly`, `maxTravel`, `senseScale` fields for `SRStore`.
+  - Needs `Stray Rat/Build Scene (3P)`, then `CGDD/Export Trace Docs`.
+- Result: Win/loss unchanged (same cheese counts). Verb unchanged (move / sniff / collect), but stores are now a rats-only safe space and a place to search. Cheese stores read from the street (open door + scent); the spill store is a reward for checking doors up close.
+
+## Interaction 018 — Rat / cat body sizes, no door scent, store puzzles per level
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: The rat couldn't fit through the ajar door crack. Make the rat slightly smaller and the cat slightly larger so only the rat fits. Remove the scent wisps coming out of the door; only the R trail should lead to stores. Add store puzzles: Street 1 = shelf maze, crate staircase, pesticide spray (reusing the fridge-door logic); Street 2 = lights-out store, harder spray, harder maze; Street 3 = hardest spray, two-lever cage, harder noisy floor.
+- Cause of the tight crack: the ajar door's free edge came within about 0.21 m of the inside corner of the front wall's collider, while the rat (radius 0.11) needed about 0.24 m.
+- What changed:
+  - `SRMover.SetRoleBody`: the CharacterController is now sized by role. Rat is radius 0.08 / height 0.30, cat is radius 0.20 / height 0.50 (both used to be 0.11 / 0.34). `SRRole` scales the visible bodies to match (rat 0.9×, cat 1.12×).
+  - `SRStore`: the cheese-store door opens 32° (about 0.26–0.38 m clear: rat diameter 0.16 fits, cat 0.40 doesn't). The supermarket / butcher crack is 0.30 m. Scent wisps removed. These fields were renamed (`ajarAngle`, `jamWidth`) so values saved in the scene don't override the new defaults. The layout code now also carries the puzzle set. Only street shops wide and deep enough for a puzzle are picked, so the supermarket and butcher stay closed (their food can't be reached for now).
+  - `SRStorePuzzle` (new): builds the puzzle in the zone behind the counter. The same seed is used on every machine, and the server alone decides hits, levers and noise.
+    - Street 1: shelf maze (1.2 m cells, some passages crawl under shelves) [cheese]; pesticide spray (one nozzle, every 7 s, 2.5 s red-light warning, wide crate cover) [cheese]; crate staircase (only one path of 0.18 m steps reaches the 1 m platform) [green spill].
+    - Street 2: lights-out store (papered windows, black liners, cheese glow off, random dark crate field; navigate by R) [cheese]; spray with two nozzles, every 5.5 s, 2 s warning, narrower cover [cheese]; dense maze (0.85 m cells) where every passage is a crawl-under [green spill].
+    - Street 3: spray with three nozzles, every 4.5 s, 1.5 s warning [cheese]; noisy floor of cans and foil with one winding quiet path, where any step on a noisy tile clatters and the nearest cat bot with a clear line runs to the shop door and guards it for 6 s [cheese]; two-lever cage, where levers at opposite ends of a zig-zag of shelves must both be pulled within 6 s to raise the gate [green spill].
+    - Multiplayer uses the Street 3 set. A spray hit knocks the rat out of the shop instead of costing health.
+  - Spray hits use the fridge rule: one check per burst, a line from the nozzle to the rat's eye, and in single player −10 health through `SRLevelDirector.ServerHazard`.
+  - Picking up cheese or the spill inside a store now needs a clear line (no grabbing through shelves, cage bars or the platform edge).
+  - `SRCatBot.Investigate`: runs to a point, guards it, then gives up. `SRGame` gets `PuzzleBits` plus a puzzle event ClientRpc and a lever ServerRpc path through `SRRat` (E near a store lever).
+  - No scene rebuild needed for this one (puzzles are built at runtime). Run `CGDD/Export Trace Docs`.
+- Result: Win/loss unchanged. New rat verbs inside stores: timing runs between spray bursts, crawling under shelves, climbing crate steps, sneaking on quiet tiles, pulling levers. The cat is now physically too big for shop doors, as well as being blocked by the cat bar.
+
+## Interaction 019 — Maze in the supermarket, lights-out in the butcher, guard cat for the noisy floor
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: Don't close the supermarket and butcher. Use them for the shelf maze and the lights-out puzzle, building on their existing layout (more shelves allowed). Fix the cat-pathfinding problem: instead of the nearest cat walking over, spawn a cat bot across the street that paces in front of the store, for 10 s instead of 6 s. The bigger cat may be blocked between alley crates, but not on its main path; move crates if it is.
+- What changed:
+  - `SRStore.PickLayout`: when a level's first cheese puzzle is the shelf maze (Street 1), that slot is always the supermarket; when it's lights-out (Street 2), it's always the butcher. The other two stores are still drawn from the street shops. `SRStore.IsAuto` / `IsMarket` (the wider of the two sliding-door shops is the supermarket).
+  - `SRStorePuzzle.BuildMarketMaze`: keeps the supermarket's three 1.46 m aisle shelves and side corridors and adds four 0.9 m shelves. A crawl-under across the left side corridor gives a short cut; a solid wall across the right side corridor at row 2; crawl-unders in the middle of aisle 1 and the right part of aisle 2. Cheese at the right end of aisle 2, more than 1.4 m past the last crawl-under so it can't be grabbed through the gap.
+  - `SRStorePuzzle.BuildButcherDark`: the blackout (now a shared `Blackout(ceilingHeight)`, lowered to 2.3 m here to hide the butcher's hanging lamps) plus four dark 0.9 m shelves around the existing counter, tray table, chopping block and crate. Two dead-end pockets; the back row only opens at the far left; cheese at the back right. Realtime lights inside a blacked-out store are switched off while the puzzle is up.
+  - Noisy floor: the clatter no longer calls a patrolling bot. In single player, `SRStorePuzzle.AlertCats` clones a cat bot on the opposite sidewalk (z ∓4.8). It walks straight across the road (no buildings in the way), paces ±1.8 m in front of the shop door for `guardPaceSeconds` (10 s, timed from when it arrives), then walks back and despawns. Another clatter while it's there restarts the 10 s. It sees and chases rats like any other bot. `SRCatBot.BeginGuard` / `ExtendGuard`. Multiplayer: the cat player still just "hears" it.
+  - Alley crates: flood-filled the rebuilt scene for a 0.21 m vs 0.11 m cat. Every main route stays connected (both alley ends and the middle, mouse hole, courtyard, cross street north and south). The bigger cat only loses small pockets behind the dumpsters and right beside some crates, which become rat hiding spots. No crates moved.
+- Result: Win/loss unchanged. The supermarket and butcher are back in play (their food can be reached on the levels where they're open). A clatter now reliably brings a cat to the door.
+
+## Interaction 020 — Supermarket maze without crawl gaps; carrying cheese down the manhole
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: The supermarket's crawl-under gaps were too low for the rat, so remove them. In multiplayer, after picking up cheese and getting sprayed out of the store, the cheese seemed to vanish (not carried, not back in the store), and there seemed to be no way into the sewer.
+- Findings: the editor log for that session shows `Rat A 叼起奶酪 Cheese_1` and then no drop, catch or round restart, so the server still had the cheese in the rat's mouth. The real bug was `SRRat.TryContext`: while carrying, E only checked the sewer stash and returned before the manhole check, so a rat carrying cheese could never go down a manhole and could never score in multiplayer. This was there before the store work. Single player never hit it because cheese is collected instantly there.
+- What changed:
+  - `SRStorePuzzle.BuildMarketMaze`: the two crawl-unders in the aisles are gone; the left-corridor one is now a solid shelf. The route is an S: front area → right corridor → aisle 1 to the far left → left corridor → aisle 2 to the right end.
+  - Street-shop mazes: crawl gap raised from 0.38 m to 0.45 m.
+  - `SRRat.TryContext`: while carrying, E near a manhole / ladder now travels (the stash still takes priority when you're at it). `SRHud` shows "E ENTER THE SEWER · CARRYING CHEESE" there.
+  - Spray knock-out in multiplayer: the toast now says "YOU STILL HAVE THE CHEESE" when carrying, and the hit is logged.
+- Result: Win/loss unchanged. Multiplayer's carry-to-stash loop works again.
+
+## Interaction 021 — Can clank sound on the noisy floor
+
+- Date: 2026-11-22
+- Who asked: student
+- Request: The noisy-floor puzzle made no sound; play the supplied tea-cup clank when the rat steps on noisy tiles.
+- What changed: added `Assets/Resources/StrayRat/CanClank.mp3` (freesound "tea cup clank", 1.07 s). `SRStorePuzzle.ServerTickNoisy` now sends a clatter event every time a moving rat steps into a new can tile (and every 0.45 s while it keeps moving inside one). Every machine plays the clank as a 3D sound at that tile (audible up to ~22 m, slight random pitch) and the cans jump. Calling the guard cat and the "CLATTER! · THE CAT HEARD THAT" alert are still limited to once per `clatterCooldown` (2 s).
+- Result: Verb and win/loss unchanged. Each wrong step is now audible, so the rat learns the quiet path by ear.

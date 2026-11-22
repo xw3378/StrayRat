@@ -904,6 +904,14 @@ namespace StrayRat
                     return;
                 }
 
+                SRManhole carryHole = SRManhole.Nearest(me.transform.position, 2.2f);
+                if (carryHole != null)
+                {
+                    Prompt(w * 0.5f, y, carryHole.IsExit ? "E   CLIMB OUT  ·  CARRYING CHEESE" : "E   ENTER THE SEWER  ·  CARRYING CHEESE",
+                        Mathf.RoundToInt(26f * k), Accent);
+                    return;
+                }
+
                 Prompt(w * 0.5f, y, "CARRYING CHEESE  ·  TAKE IT DOWN THE MANHOLE",
                     Mathf.RoundToInt(24f * k), Accent);
                 return;

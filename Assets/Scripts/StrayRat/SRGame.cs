@@ -1,5 +1,5 @@
 // @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、判定胜负并自动重开。
-// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill
+// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill SRStore SRStorePuzzle
 // @tune RespawnGhosts:bool::鬼魂会不会重生（默认 false：被抓后一直是鬼魂直到回合结束）
 // @tune GhostSeconds:float:3-40:只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒）
 // @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
@@ -77,6 +77,55 @@ namespace StrayRat
         private readonly NetworkVariable<Vector3> _spillPos = new NetworkVariable<Vector3>(
             Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        // 这一关开哪 3 间店（SRStore.Encode 的编码，0 = 全关）。每台机器收到后自己摆门。
+        private readonly NetworkVariable<int> _storeLayout = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly System.Random _storeRng = new System.Random();
+
+        // 店里谜题的同步状态（目前只有双拉杆铁笼用：SRStorePuzzle.BitLeverA / BitLeverB / BitGateOpen）
+        private readonly NetworkVariable<int> _puzzleBits = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public int PuzzleBits => _puzzleBits.Value;
+
+        public void ServerSetPuzzleBits(int bits)
+        {
+            if (IsServer) _puzzleBits.Value = bits;
+        }
+
+        /// <summary>服务器 → 所有机器：店里谜题的一次事件（喷雾预警 / 喷 / 易拉罐 / 拉杆……）。</summary>
+        public void ServerStorePuzzleEvent(int storeId, int evt, int arg, ulong ratClientId)
+        {
+            if (IsServer && IsSpawned) StorePuzzleEventClientRpc(storeId, evt, arg, ratClientId);
+        }
+
+        [ClientRpc]
+        private void StorePuzzleEventClientRpc(int storeId, int evt, int arg, ulong ratClientId)
+        {
+            SRStore store = SRStore.ById(storeId);
+            if (store != null && store.Puzzle != null) store.Puzzle.ClientEvent(evt, arg, ratClientId);
+        }
+
+        /// <summary>服务器：老鼠在店里拉了一根拉杆（SRRat 的 ServerRpc 转过来）。</summary>
+        public void ServerPullStoreLever(int storeId, int index, SRRole rat)
+        {
+            if (!IsServer || _ended.Value || rat == null || !rat.IsRat || rat.Caught) return;
+            SRStore store = SRStore.ById(storeId);
+            if (store == null || store.Puzzle == null) return;
+            store.Puzzle.ServerPullLever(this, index, rat);
+        }
+
+        /// <summary>
+        /// 每关从这一关的奶酪里挑两块挪进两间奶酪店：总数不变（SRLevels 的表不用改），
+        /// 只是其中两块从街上搬进了店里。按这个顺序挑：先挑人行道上那几块，
+        /// 储物间里（要开门）和老鼠洞前那两块最后才动 —— 它们本身就是一道关卡。
+        /// </summary>
+        private static readonly string[] StoreCheeseOrder =
+        {
+            "Cheese_4", "Cheese_1", "Cheese_7", "Cheese_5", "Cheese_6", "Cheese_2", "Cheese_8", "Cheese_3",
+        };
+
         /// <summary>SRCheese.levelMask 的这一位 = 联机那一局用的奶酪。</summary>
         public const int MultiplayerCheeseBit = 1 << 6;
         private int _activeCheeseMask = MultiplayerCheeseBit;
@@ -133,6 +182,10 @@ namespace StrayRat
             _leversApart.OnValueChanged += HandleLeversApartChanged;
             ApplyLeverLayout(_leversApart.Value);
 
+            // 店门：中途加入的人拿到的是当前值，OnValueChanged 不会为它触发，所以这里先摆一次。
+            _storeLayout.OnValueChanged += HandleStoreLayoutChanged;
+            SRStore.ApplyLayout(_storeLayout.Value);
+
             if (!IsServer) return;
 
             _singlePlayer = SinglePlayerRequested && _director != null;
@@ -152,6 +205,7 @@ namespace StrayRat
         {
             if (Instance == this) Instance = null;
             _leversApart.OnValueChanged -= HandleLeversApartChanged;
+            _storeLayout.OnValueChanged -= HandleStoreLayoutChanged;
             if (NetworkManager != null && NetworkManager.IsServer)
             {
                 NetworkManager.OnClientDisconnectCallback -= HandleClientDisconnected;
@@ -524,14 +578,24 @@ namespace StrayRat
             _activeCheeseMask = mask;
 
             int total = 0;
+            var active = new List<SRCheese>();
             foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
             {
                 if (cheese == null) continue;
                 int bits = cheese.LevelMask == 0 ? MultiplayerCheeseBit : cheese.LevelMask;
-                bool active = (bits & mask) != 0;
-                cheese.SetServerCollected(!active);
-                if (active) total++;
+                bool on = (bits & mask) != 0;
+                // 先回原位：上一关被挪进店里、或者被抓时掉在路上的奶酪，都从头摆。
+                cheese.ServerReturnHome();
+                cheese.SetServerCollected(!on);
+                if (on)
+                {
+                    total++;
+                    active.Add(cheese);
+                }
             }
+
+            // 换关 / 重开：重新抽 3 间开门的店，两块奶酪搬进奶酪店（黏液瓶由下面的 SRSpill 放进黏液店）。
+            ServerRollStores(mask, active);
 
             _totalCheese.Value = total;
             _cheeseLeft.Value = total;
@@ -541,6 +605,44 @@ namespace StrayRat
             // 换关 / 重开：绿黏液瓶子也跟着放回这一关的藏点。
             if (_spill != null) _spill.ServerResetForMask(mask);
         }
+
+        // ── 店门 ───────────────────────────────────────────────────────
+        /// <summary>
+        /// 服务器：街区关和联机回合每次都抽一组新的 3 间店（和上一组不重复）；
+        /// 冰箱关老鼠不在街上，全部关门。
+        /// </summary>
+        private void ServerRollStores(int mask, List<SRCheese> active)
+        {
+            const int streetBits = (1 << 0) | (1 << 1) | (1 << 2) | MultiplayerCheeseBit;
+            // 谜题组：街区 1 / 2 / 3 各一组；联机用最难那组（有双拉杆，两只老鼠正好分工）
+            int puzzleSet = (mask & (1 << 0)) != 0 ? 0 : (mask & (1 << 1)) != 0 ? 1 : 2;
+            int code = (mask & streetBits) != 0 ? SRStore.PickLayout(_storeLayout.Value, _storeRng, puzzleSet) : 0;
+            _puzzleBits.Value = 0;
+            _storeLayout.Value = code;
+            SRStore.ApplyLayout(code);
+
+            if (!SRStore.TryGetCheeseStores(out SRStore first, out SRStore second)) return;
+
+            active.Sort((a, b) => StoreCheeseRank(a).CompareTo(StoreCheeseRank(b)));
+            SRStore[] targets = { first, second };
+            for (int i = 0; i < targets.Length && i < active.Count; i++)
+            {
+                active[i].ServerPlace(targets[i].GoalPoint);
+                Debug.Log("[SR] " + active[i].name + " 放进奶酪店 #" + targets[i].StoreId);
+            }
+
+            SRStore.TryGetSpillStore(out SRStore spill);
+            Debug.Log("[SR] 本关开门的店：奶酪 #" + first.StoreId + " / #" + second.StoreId
+                      + "，黏液 #" + (spill != null ? spill.StoreId : -1));
+        }
+
+        private static int StoreCheeseRank(SRCheese cheese)
+        {
+            int i = System.Array.IndexOf(StoreCheeseOrder, cheese.name);
+            return i < 0 ? StoreCheeseOrder.Length : i;
+        }
+
+        private void HandleStoreLayoutChanged(int previous, int current) => SRStore.ApplyLayout(current);
 
         // ── 绿黏液：SRSpill 通过这几个方法写网络状态、发 RPC ──────────────
         public void ServerSetSpillPickup(bool available, Vector3 position)

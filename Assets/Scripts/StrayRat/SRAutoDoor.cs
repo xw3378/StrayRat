@@ -1,5 +1,6 @@
-// @role 店门口的感应平移门：有玩家走近就滑开，走远自动合上。
-// @usedby SRBuild.BuildAutoDoors
+// @role 店门口的感应平移门：有玩家走近就滑开，走远自动合上。超市 / 肉店进了「每关 3 间」的抽签池后，由 SRStore 控制：没抽中就锁死；抽中了只感应老鼠，而且只开一条老鼠宽的缝（猫进不去）。
+// @calls SRRole
+// @usedby SRBuild.BuildAutoDoors SRStore
 //
 // 为什么门扇是独立物体而不是并进合并网格：合并网格（SRBlock 的 Buildings）动不了。
 // 静态的门框、幕墙、门机箱都在那份网格里，只有这两扇会动的必须是单独的 GameObject。
@@ -34,6 +35,16 @@ namespace StrayRat
         [Tooltip("人走开后停留多久再关（秒）")]
         public float hold = 0.8f;
 
+        [Header("SRStore 控制")]
+        [Tooltip("锁死：谁来都不开（这一关没抽中这间店）。")]
+        public bool locked;
+        [Tooltip("只感应老鼠：猫走到门口门也不动。")]
+        public bool ratsOnly;
+        [Tooltip("每扇最多滑开多远（米）；小于 0 = 不限，滑到 travel。")]
+        public float maxTravel = -1f;
+        [Tooltip("感应范围缩放：1 = 正常；黏液店调小，贴到门口才动。")]
+        public float senseScale = 1f;
+
         private Vector3 _leftHome, _rightHome;
         private float _open;          // 0 = 关，1 = 全开
         private float _idle;
@@ -61,11 +72,11 @@ namespace StrayRat
             if (leftLeaf == null || rightLeaf == null) return;
             RememberHomes();
 
-            bool near = AnyoneNear();
+            bool near = !locked && AnyoneNear();
             if (near) _idle = 0f;
             else _idle += Time.deltaTime;
 
-            float target = (near || _idle < hold) ? 1f : 0f;
+            float target = !locked && (near || _idle < hold) ? 1f : 0f;
             if (_open < target) _open = Mathf.Min(target, _open + speed * Time.deltaTime);
             else if (_open > target) _open = Mathf.Max(target, _open - speed * Time.deltaTime);
 
@@ -76,8 +87,9 @@ namespace StrayRat
         {
             // 缓动：起步快、到位慢，和真的感应门一样
             float e = Mathf.SmoothStep(0f, 1f, _open);
-            leftLeaf.localPosition = _leftHome + Vector3.left * (travel * e);
-            rightLeaf.localPosition = _rightHome + Vector3.right * (travel * e);
+            float reach = maxTravel > 0f ? Mathf.Min(travel, maxTravel) : travel;
+            leftLeaf.localPosition = _leftHome + Vector3.left * (reach * e);
+            rightLeaf.localPosition = _rightHome + Vector3.right * (reach * e);
         }
 
         /// <summary>调试 / 出图用：不经过感应，直接开或关。</summary>
@@ -105,9 +117,11 @@ namespace StrayRat
                 SRRole role = Roles[i];
                 if (role == null || !role.IsSpawned) continue;
                 if (role.IsGhost) continue;                // 幽灵不推门
+                if (ratsOnly && !role.IsRat) continue;     // 猫太大了，门不给它开
 
                 Vector3 d = role.transform.position - self;
-                if (Mathf.Abs(d.x) < halfWidth && Mathf.Abs(d.z) < openRadius) return true;
+                float k = Mathf.Max(0.05f, senseScale);
+                if (Mathf.Abs(d.x) < halfWidth * k && Mathf.Abs(d.z) < openRadius * k) return true;
             }
             return false;
         }

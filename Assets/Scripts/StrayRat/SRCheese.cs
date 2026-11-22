@@ -1,4 +1,4 @@
-// @role 一块奶酪的三态：地上 / 被老鼠叼着 / 已存进下水道。服务器写，所有屏幕据此显示或隐藏。
+// @role 一块奶酪的三态：地上 / 被老鼠叼着 / 已存进下水道。服务器写，所有屏幕据此显示或隐藏。位置也由服务器写（被抓掉在地上、每关被挪进抽中的奶酪店），换关时回到场景里的原位。
 // @calls SRRat SRGame SRCheeseStash
 // @tune BobHeight:float:0-0.5:上下浮动幅度（米），纯本地表现
 // @tune SpinDegreesPerSecond:float:0-180:自转速度（度/秒），让奶酪在暗处更显眼
@@ -38,11 +38,33 @@ namespace StrayRat
         private readonly NetworkVariable<int> _state = new NetworkVariable<int>(
             StateGround, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        // 世界坐标。为什么不是 RPC：中途加入的玩家也得看到奶酪在店里 / 掉在哪，所以得是状态。
+        // 初值 = 场景里的原位（服务器在 OnNetworkSpawn 写进去）。
+        private readonly NetworkVariable<Vector3> _place = new NetworkVariable<Vector3>(
+            Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private Vector3 _home;
+        private bool _homeKnown;
+
         private Renderer[] _renderers;
         private Collider[] _colliders;
         private Light[] _lights;
         private float _phase;
         private float _baseY;
+
+        private bool _glowSuppressed;
+
+        /// <summary>本地表现：熄灯店（SRStorePuzzle）里把奶酪头顶那盏光点关掉。</summary>
+        public bool GlowSuppressed
+        {
+            get => _glowSuppressed;
+            set
+            {
+                if (_glowSuppressed == value) return;
+                _glowSuppressed = value;
+                ApplyState(_state.Value);
+            }
+        }
 
         /// <summary>不在地上了（被叼着或已存好）。拾取、嗅探、报点都会跳过它。</summary>
         public bool Collected => _state.Value != StateGround;
@@ -58,13 +80,24 @@ namespace StrayRat
             _phase = Random.Range(0f, Mathf.PI * 2f);
             _baseY = transform.localPosition.y;
 
+            if (!_homeKnown)
+            {
+                _home = transform.position;
+                _homeKnown = true;
+            }
+
+            if (IsServer) _place.Value = transform.position;
+            else if (_place.Value != Vector3.zero) MoveTo(_place.Value);
+
             _state.OnValueChanged += HandleStateChanged;
+            _place.OnValueChanged += HandlePlaceChanged;
             ApplyState(_state.Value);
         }
 
         public override void OnNetworkDespawn()
         {
             _state.OnValueChanged -= HandleStateChanged;
+            _place.OnValueChanged -= HandlePlaceChanged;
         }
 
         // ── 服务器 ─────────────────────────────────────────────────────
@@ -88,11 +121,26 @@ namespace StrayRat
         {
             if (!IsServer) return;
 
-            transform.position = position;
-            _baseY = transform.localPosition.y;
+            ServerPlace(position);
             SetServerState(StateGround);
-            PlaceClientRpc(position);
         }
+
+        /// <summary>服务器：把奶酪摆到某处（不改三态）。例如每关挪进抽中的奶酪店。</summary>
+        public void ServerPlace(Vector3 position)
+        {
+            if (!IsServer) return;
+            MoveTo(position);
+            _place.Value = position;
+        }
+
+        /// <summary>服务器：回到场景里的原位（换关 / 重开时）。</summary>
+        public void ServerReturnHome()
+        {
+            if (!IsServer || !_homeKnown) return;
+            ServerPlace(_home);
+        }
+
+        public Vector3 Home => _homeKnown ? _home : transform.position;
 
         public void SetServerState(int state)
         {
@@ -101,8 +149,13 @@ namespace StrayRat
             ApplyState(state);
         }
 
-        [ClientRpc]
-        private void PlaceClientRpc(Vector3 position)
+        private void HandlePlaceChanged(Vector3 previous, Vector3 current)
+        {
+            if (IsServer) return;
+            MoveTo(current);
+        }
+
+        private void MoveTo(Vector3 position)
         {
             transform.position = position;
             _baseY = transform.localPosition.y;
@@ -136,7 +189,7 @@ namespace StrayRat
             {
                 foreach (Light l in _lights)
                 {
-                    if (l != null) l.enabled = onGround;
+                    if (l != null) l.enabled = onGround && !_glowSuppressed;
                 }
             }
 

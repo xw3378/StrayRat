@@ -161,6 +161,7 @@ namespace StrayRat.EditorTools
             // 不再实例化 GameTwo 烘焙的那份街景：它是只有一层的薄壳，俯视就是个空盒子。
             SRBlock.Build(null);
             BuildAutoDoors();
+            BuildStores();
             BuildShopFood();
             BuildBounds();
             BuildSewer(sewerWallMat, sewerFloorMat, sewerMetalMat, sewerWaterMat, cheeseMat);
@@ -1774,8 +1775,11 @@ namespace StrayRat.EditorTools
         ///
         /// 门扇一律**不挂碰撞体** —— 自动门万一没滑开，玩家也不该被锁在门外。
         /// </summary>
+        private static readonly List<SRAutoDoor> _autoDoors = new List<SRAutoDoor>();
+
         private static void BuildAutoDoors()
         {
+            _autoDoors.Clear();
             if (SRBlock.SlidingDoors.Count == 0) return;
             SRBlock.MatSet set = SRBlock.LastMat;
             if (set == null || set.shopGlass == null || set.shopAlu == null)
@@ -1810,9 +1814,175 @@ namespace StrayRat.EditorTools
                 door.travel = leafW - 0.04f;
                 door.halfWidth = spec.Width * 0.5f + 0.9f;
                 door.openRadius = 3.2f;
+                // 先锁着：没被 SRStore 抽中的店，门不开（SRStore 运行时会再写一遍）
+                door.locked = true;
+                door.ratsOnly = true;
+                _autoDoors.Add(door);
             }
 
             Debug.Log("[SR] 自动门 " + SRBlock.SlidingDoors.Count + " 樘");
+        }
+
+        /// <summary>
+        /// 每间可被抽中的铺子一个 SRStore（编号 = SRBlock.Stores 的下标，所有机器一致）。
+        ///   · 临街铺子：一扇有碰撞的玻璃门扇（门轴在左边），SRStore 按这一关的抽签把它
+        ///     关死 / 虚掩（奶酪店）/ 藏掉最下面那块踢脚和玻璃（黏液店，露出一道老鼠高的缺口）；
+        ///   · 超市 / 肉店：接管 BuildAutoDoors 做的自动门，再加整樘挡板和「只开一条缝」时的两块挡板；
+        ///   · 两种都有一道门外的猫挡（只挡猫，老鼠的控制器运行时对它 IgnoreCollision）。
+        /// </summary>
+        private static void BuildStores()
+        {
+            if (SRBlock.Stores.Count == 0)
+            {
+                Debug.LogWarning("[SR] 没有可进入的店：SRBlock 没登记 Stores？");
+                return;
+            }
+
+            SRBlock.MatSet set = SRBlock.LastMat;
+            var root = new GameObject("Stores");
+
+            for (int i = 0; i < SRBlock.Stores.Count; i++)
+            {
+                SRBlock.StoreSpec spec = SRBlock.Stores[i];
+                Vector3 outN = new Vector3(0f, 0f, spec.Facing);
+
+                // 根节点在门洞底边中点，本地 +Z = 朝街（门外），本地 +X = 立面的「右」
+                var go = new GameObject("Store_" + i + (spec.AutoDoor ? "_Auto" : ""));
+                go.transform.SetParent(root.transform, false);
+                go.transform.SetPositionAndRotation(spec.DoorCenter, Quaternion.LookRotation(outN, Vector3.up));
+
+                var store = go.AddComponent<SRStore>();
+                SetInt(store, "storeId", i);
+                SetFloat(store, "doorWidth", spec.DoorWidth);
+                SetFloat(store, "doorHeight", spec.DoorHeight);
+                SetVector3(store, "center", spec.Center);
+                SetVector3(store, "roomMin", spec.RoomMin);
+                SetVector3(store, "roomMax", spec.RoomMax);
+
+                // 猫挡：从立面那一层往外 25 公分厚，比门洞两边各宽 20 公分，贴着墙的碰撞，猫没缝可钻。
+                // 本地 z：临街店的门扇平面在立面里 7.5 公分，自动门在 6 公分 + 玻璃挡板 8 公分。
+                float faceOut = spec.AutoDoor ? 0.14f : 0.075f;
+                var bar = new GameObject("CatBar");
+                bar.transform.SetParent(go.transform, false);
+                bar.transform.localPosition = new Vector3(0f, 1.2f, faceOut + 0.125f);
+                var barCol = bar.AddComponent<BoxCollider>();
+                barCol.size = new Vector3(spec.DoorWidth + 0.40f, 2.4f, 0.25f);
+                SetRef(store, "catBar", barCol);
+
+                if (spec.AutoDoor) BuildStoreAutoDoor(go, store, spec);
+                else BuildStoreLeaf(go, store, spec, set);
+            }
+
+            Debug.Log("[SR] 可进入的店 " + SRBlock.Stores.Count + " 间（每关抽 3 间开门）");
+        }
+
+        /// <summary>临街铺子的玻璃门扇：门轴在本地 -X 那一边，门扇向店里转（绕 +Y）。</summary>
+        private static void BuildStoreLeaf(GameObject go, SRStore store, SRBlock.StoreSpec spec, SRBlock.MatSet set)
+        {
+            float w = spec.DoorWidth;
+            float h = spec.DoorHeight;
+            const float crack = 0.42f;      // 和 SRStore.crackHeight 一致：黏液店露出的缺口顶
+
+            Material metal = set != null && set.metal != null ? set.metal : null;
+            Material glass = set != null ? set.shopGlass : null;
+            Material steel = set != null && set.steel != null ? set.steel : metal;
+            Material glare = set != null ? (set.glare != null ? set.glare : set.glareSoft) : null;
+
+            var hinge = new GameObject("Hinge");
+            hinge.transform.SetParent(go.transform, false);
+            hinge.transform.localPosition = new Vector3(-w * 0.5f, 0f, 0f);
+
+            var leaf = new GameObject("Leaf");
+            leaf.transform.SetParent(hinge.transform, false);
+            Transform l = leaf.transform;
+
+            // 四边窄框 + 中横档（和 SRBlock 原来烤进网格的那扇一个样，只是现在能动）
+            Part(l, "StileL", new Vector3(0.025f, h * 0.5f, 0f), new Vector3(0.05f, h, 0.05f), metal);
+            Part(l, "StileR", new Vector3(w - 0.025f, h * 0.5f, 0f), new Vector3(0.05f, h, 0.05f), metal);
+            Part(l, "TopRail", new Vector3(w * 0.5f, h - 0.03f, 0f), new Vector3(w - 0.04f, 0.06f, 0.05f), metal);
+            Part(l, "MidRail", new Vector3(w * 0.5f, crack + 0.02f, 0f), new Vector3(w - 0.04f, 0.04f, 0.05f), metal);
+            GameObject kick = Part(l, "Kick", new Vector3(w * 0.5f, 0.08f, 0f), new Vector3(w - 0.04f, 0.16f, 0.05f), metal);
+
+            // 玻璃分上下两块：黏液店把下面那块（连同踢脚）藏掉，看着像被砸掉了一角
+            GameObject low = Part(l, "GlassLow", new Vector3(w * 0.5f, (0.16f + crack) * 0.5f, 0f),
+                                  new Vector3(w - 0.10f, crack - 0.16f, 0.012f), glass);
+            float gy0 = crack + 0.04f, gy1 = h - 0.05f;
+            Part(l, "Glass", new Vector3(w * 0.5f, (gy0 + gy1) * 0.5f, 0f),
+                 new Vector3(w - 0.10f, gy1 - gy0, 0.012f), glass);
+            if (glare != null)
+                Part(l, "Glare", new Vector3(w * 0.5f, (gy0 + gy1) * 0.5f, 0.008f),
+                     new Vector3(w - 0.12f, gy1 - gy0 - 0.04f, 0.002f), glare);
+
+            // 横向推杆 + 告示牌（朝街那一面）
+            float barW = w * 0.62f;
+            Part(l, "PushBar", new Vector3(w * 0.5f, 1.04f, 0.058f), new Vector3(barW, 0.036f, 0.036f), steel);
+            Part(l, "PushBarL", new Vector3(w * 0.5f - barW * 0.42f, 1.04f, 0.030f), new Vector3(0.036f, 0.036f, 0.070f), steel);
+            Part(l, "PushBarR", new Vector3(w * 0.5f + barW * 0.42f, 1.04f, 0.030f), new Vector3(0.036f, 0.036f, 0.070f), steel);
+            if (set != null && set.priceTag != null)
+                Part(l, "Notice", new Vector3(w * 0.72f, 1.46f, 0.025f), new Vector3(0.13f, 0.09f, 0.006f), set.priceTag);
+
+            var leafCol = leaf.AddComponent<BoxCollider>();
+            leafCol.center = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            leafCol.size = new Vector3(w, h, 0.06f);
+
+            // 黏液店门里地上的碎玻璃（很小、很暗：只是给走到门口的老鼠一点「这里破了」的线索）
+            var shards = new GameObject("Shards");
+            shards.transform.SetParent(go.transform, false);
+            Vector3[] at = { new Vector3(-w * 0.05f, 0.004f, -0.28f), new Vector3(w * 0.18f, 0.004f, -0.45f),
+                             new Vector3(w * 0.34f, 0.004f, -0.20f), new Vector3(w * 0.08f, 0.004f, 0.18f) };
+            for (int k = 0; k < at.Length; k++)
+            {
+                GameObject bit = Part(shards.transform, "Shard", at[k],
+                                      new Vector3(0.10f - k * 0.015f, 0.006f, 0.06f + k * 0.01f),
+                                      k % 2 == 0 ? glass : (glare != null ? glare : glass));
+                bit.transform.localRotation = Quaternion.Euler(0f, 23f + k * 47f, 0f);
+            }
+            shards.SetActive(false);
+
+            SetRef(store, "hinge", hinge.transform);
+            SetRef(store, "kick", kick);
+            SetRef(store, "lowerGlass", low);
+            SetRef(store, "shards", shards);
+            SetRef(store, "leafCollider", leafCol);
+        }
+
+        /// <summary>超市 / 肉店：接管最近的那樘自动门，加整樘挡板 + 两块「只开一条缝」的挡板。</summary>
+        private static void BuildStoreAutoDoor(GameObject go, SRStore store, SRBlock.StoreSpec spec)
+        {
+            SRAutoDoor best = null;
+            float bestD = 2f;
+            foreach (SRAutoDoor d in _autoDoors)
+            {
+                if (d == null) continue;
+                Vector3 a = d.transform.position, b = spec.DoorCenter;
+                float dist = new Vector2(a.x - b.x, a.z - b.z).magnitude;
+                if (dist < bestD) { bestD = dist; best = d; }
+            }
+            if (best == null) Debug.LogWarning("[SR] " + go.name + " 找不到自己的自动门");
+            SetRef(store, "autoDoor", best);
+
+            float w = spec.DoorWidth;
+            float h = spec.DoorHeight + 0.3f;
+            BoxCollider Plate(string name)
+            {
+                var p = new GameObject(name);
+                p.transform.SetParent(go.transform, false);
+                var c = p.AddComponent<BoxCollider>();
+                c.center = new Vector3(0f, h * 0.5f, 0f);
+                c.size = new Vector3(w, h, 0.10f);
+                return c;
+            }
+
+            BoxCollider block = Plate("DoorBlock");
+            // 两块挡板的位置 / 宽度由 SRStore 按 jamGap 运行时算，这里给个占位
+            BoxCollider jamL = Plate("DoorJamL");
+            BoxCollider jamR = Plate("DoorJamR");
+            jamL.enabled = false;
+            jamR.enabled = false;
+
+            SetRef(store, "autoBlock", block);
+            SetRef(store, "autoJamL", jamL);
+            SetRef(store, "autoJamR", jamR);
         }
 
         /// <summary>一扇门：玻璃 + 铝框 + 收口密封条。lead = 收口所在的本地 X 方向（+1 右 / -1 左）。</summary>

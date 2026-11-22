@@ -28,7 +28,8 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRGame | GhostSeconds | float | 3-40 | — | 只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒） |
 | SRGame | RestartSeconds | float | 2-30 | — | 回合结束后多久自动重开（秒） |
 | SRHud | UiScale | float | 0.6-2 | — | 整体界面缩放（1 为 1080p 基准） |
-| SRHud | ToastSeconds | float | 1-6 | — | 提示条停留时间（秒） |
+| SRHud | ToastSeconds | float | 1-6 | — | 没有顶部任务框时（还没分到角色）屏幕中间提示条的停留时间（秒） |
+| SRHud | AlertSeconds | float | 1-12 | — | 提示在顶部任务框里闪现、停留多久再恢复成任务（秒） |
 | SRLevels | StartHp | int | 10-200 | 50 | 每关开局的血量 |
 | SRLevels | Damage | int | 1-50 | 10 | 被抓 / 被门光照到扣多少血 |
 | SRLevels | InvulnSeconds | float | 0-10 | 3 | 被抓后回起点的无敌秒数 |
@@ -45,6 +46,10 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRMover | GhostSpeedMultiplier | float | 0.5-2 | — | 被抓住后幽灵状态的移速倍率 |
 | SRMover | LookSensitivity | float | 0.5-6 | — | 按住右键时的转视角灵敏度（度/像素） |
 | SRMover | Gravity | float | -40--5 | — | 重力加速度（米/秒²） |
+| SRMover | RatRadius | float | 0.05-0.2 | — | 老鼠碰撞半径（米）。比店门虚掩的缝窄，钻得进去 |
+| SRMover | RatHeight | float | 0.2-0.4 | — | 老鼠碰撞高度（米）。比黏液店门底下的缺口矮 |
+| SRMover | CatRadius | float | 0.12-0.35 | — | 猫碰撞半径（米）。比店门的缝宽，挤不进去 |
+| SRMover | CatHeight | float | 0.35-0.8 | — | 猫碰撞高度（米）。比黏液店门底下的缺口高 |
 | SRRat | PickupRange | float | 0.5-4 | — | 收奶酪判定距离（米） |
 | SRRat | InteractRange | float | 0.5-5 | — | 拉杆判定距离（米） |
 | SRRat | SoundInterval | float | 0.2-2 | — | 脚步声上报间隔（秒），越小猫听得越勤 |
@@ -66,4 +71,16 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRSewerLamp | Flicker | float | 0-1 | — | 抖动幅度（0 = 恒亮） |
 | SRSewerWater | ScrollX | float | 0-0.5 | — | 贴图每秒沿 X 滚动的比例 |
 | SRSewerWater | BobHeight | float | 0-0.05 | — | 水面上下起伏幅度（米） |
+| SRSpill | SpillRadius | float | 0.5-5 | — | 黏液半径（米），也是猫被黏住的判定范围 |
+| SRSpill | StuckSeconds | float | 0.5-6 | — | 猫被黏住多久（秒） |
+| SRSpill | SpillLifetime | float | 1-30 | — | 没被踩到时黏液在地上留多久（秒） |
+| SRSpill | PickupRange | float | 0.3-2 | — | 老鼠离瓶子多近自动捡起（米） |
+| SRStore | AjarAngle | float | 10-45 | — | 奶酪店的门虚掩多少度（32° ≈ 老鼠能过、猫过不去） |
+| SRStore | CrackHeight | float | 0.36-0.6 | — | 黏液店门扇底下那道缺口有多高（米），老鼠 0.30 高、猫 0.50 高 |
+| SRStore | JamWidth | float | 0.2-0.6 | — | 超市 / 肉店被抽中时自动门只开多宽（米） |
+| SRStorePuzzle | SprayGap | float | 3-10 | — | 喷雾两次之间隔多少秒（三档：7 / 5.5 / 4.5） |
+| SRStorePuzzle | SprayWarn | float | 1-4 | — | 喷之前预警多少秒（三档：2.5 / 2 / 1.5） |
+| SRStorePuzzle | LeverWindow | float | 2-12 | — | 两根拉杆要在多少秒内都拉下（秒） |
+| SRStorePuzzle | ClatterCooldown | float | 0.5-6 | — | 易拉罐响一次之后多久才会再响（秒） |
+| SRStorePuzzle | GuardPaceSeconds | float | 2-30 | — | 看门猫在店门口来回踱多久（秒） |
 

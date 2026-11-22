@@ -1,5 +1,5 @@
 // @role 单人模式的关卡流程：街区 1→2→3 →（老鼠洞）→ 冰箱 1→2→3 → 逃出。管血量、过关 / 失败面板、换关时摆奶酪和猫 bot、冰箱门的开关与判定。联机时完全不工作。
-// @calls SRGame SRLevels SRCatBot SRMouseHole SRFridge SRRole SRHud CoopDoor InteractToggle
+// @calls SRGame SRStorePuzzle SRLevels SRCatBot SRMouseHole SRFridge SRRole SRHud CoopDoor InteractToggle
 // @tune (数值都在 SRLevels)
 
 using System.Collections;
@@ -186,6 +186,14 @@ namespace StrayRat
         {
             if (_phase != Phase.Playing || Invulnerable || rat == null) return;
             Hurt("THE CAT GOT YOU", true);
+        }
+
+        /// <summary>店里的机关（杀虫剂喷雾）打中了老鼠：和冰箱门光一样扣血、不回起点。</summary>
+        public bool ServerHazard(string why)
+        {
+            if (_phase != Phase.Playing || Invulnerable) return false;
+            Hurt(why, false);
+            return true;
         }
 
         private void Hurt(string why, bool sendToStart)

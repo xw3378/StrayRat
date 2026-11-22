@@ -72,6 +72,37 @@ namespace StrayRat.EditorTools
 
         public static readonly List<SlidingDoorSpec> SlidingDoors = new List<SlidingDoorSpec>();
 
+        /// <summary>
+        /// 一间「可能被选成本关开门」的铺子。每间临街铺面（含超市 / 肉店）都登记一份，
+        /// SRBuild 照着做门扇、猫挡和 SRStore；运行时每关只开其中 3 间（见 SRStore / SRGame）。
+        /// </summary>
+        public struct StoreSpec
+        {
+            public Vector3 DoorCenter;   // 门洞底边中点：x = 门中线，y = 店内地坪，z = 门扇平面
+            public float DoorWidth;      // 门扇宽（超市 / 肉店 = 自动门净宽）
+            public float DoorHeight;     // 门扇高
+            public int Facing;           // 立面外法线的 z 符号（-1 北排 / +1 南排）
+            public Vector3 Center;       // 店堂地面中点：奶酪 / 黏液瓶就放这里
+            public Vector3 RoomMin;      // 店堂（一层）包围盒，用来判断「在店里」
+            public Vector3 RoomMax;
+            public bool AutoDoor;        // true = 超市 / 肉店那樘自动平移门
+        }
+
+        public static readonly List<StoreSpec> Stores = new List<StoreSpec>();
+
+        /// <summary>店内地坪高度（和人行道 0.16 只差 1.5 公分，门口不落差）。</summary>
+        public const float ShopFloorY = 0.175f;
+
+        // Storefront / ShopInside 把「门在哪」「店里哪些家具要挡人」交给 House 做碰撞用。
+        private struct DoorInfo
+        {
+            public bool Valid;
+            public float X, Width, Bottom, Height, PlaneZ;
+        }
+
+        private static DoorInfo _door;
+        private static readonly List<(Vector3 c, Vector3 s)> _fixtures = new List<(Vector3 c, Vector3 s)>();
+
         /// <summary>SRBlock.Build 生成的那套材质。SRBuild 要拿它做会动的门扇，保证玻璃是同一份。</summary>
         public static MatSet LastMat;
 
@@ -96,6 +127,7 @@ namespace StrayRat.EditorTools
             AlleyBacks.Clear();
             FoodSpots.Clear();
             SlidingDoors.Clear();
+            Stores.Clear();
             _openShops = 0;
             _signIdx = 0;
 
@@ -107,7 +139,7 @@ namespace StrayRat.EditorTools
             BuildTrees(root.transform, m, rng);
             BuildProps(root.transform, m, rng);
 
-            Debug.Log($"[SR] 街区已生成（玻璃门面 {_openShops} 间，其中可进入 2 间：超市 / 肉店）");
+            Debug.Log($"[SR] 街区已生成（玻璃门面 {_openShops} 间，可被选中开门的店 {Stores.Count} 间，每关开 3 间）");
         }
 
         // ═══════════════════════════════════════════════════════ 材质
@@ -938,6 +970,20 @@ namespace StrayRat.EditorTools
                 Width = doorW,
                 Height = doorTop - gSill - 0.10f,
                 Facing = facing,
+            });
+
+            // 超市 / 肉店也进「每关 3 间」的抽签池。店堂中间摆满了货架，
+            // 所以奶酪点放在进门那条通道上（蔬果台 / 柜台和第一排货架之间，离门 2.6 米）。
+            Stores.Add(new StoreSpec
+            {
+                DoorCenter = new Vector3(cx, floorY, inZ),
+                DoorWidth = doorW,
+                DoorHeight = doorTop - gSill - 0.10f,
+                Facing = facing,
+                Center = new Vector3(cx, floorY, inFront + inward * 2.6f),
+                RoomMin = new Vector3(x0 + 0.3f, 0f, Mathf.Min(inFront, inBack)),
+                RoomMax = new Vector3(x1 - 0.3f, groundH, Mathf.Max(inFront, inBack)),
+                AutoDoor = true,
             });
 
             // 楼上窗户
@@ -2014,8 +2060,7 @@ namespace StrayRat.EditorTools
                         new Vector3(0.62f, 0.60f, plinthDepth), 2.2f);
                 kit.Box(new Vector3(x1 - 0.28f, 0.30f, plinthZ),
                         new Vector3(0.62f, 0.60f, plinthDepth), 2.2f);
-                kit.Box(new Vector3(cx, 0.30f, frontZ + facing * 0.20f),
-                        new Vector3(w, 0.60f, 0.66f), 2.2f);
+                // 正面那条勒脚要在门口断开，等 FacadeFront 算出门的位置再画（见下面 ⑥ 之后）。
             }
             else
             {
@@ -2061,7 +2106,30 @@ namespace StrayRat.EditorTools
             }
 
             // ⑥ 立面（带真正洞口的前面 / 侧面 / 背面）
+            _door = default;
+            _fixtures.Clear();
             FacadeFront(kit, m, rng, wall, x0, x1, frontZ, facing, groundH, floorH, floors, H, shop, inBack);
+
+            // 店面正面的勒脚：门口断开一道，门落到地面上（原来整条 60 公分高的石台横在门底下，
+            // 门是「画在勒脚上面的」—— 老鼠只有 34 公分高，看着是门，其实是一堵墙）。
+            if (shop)
+            {
+                kit.Use(m.granite);
+                float pz = frontZ + facing * 0.20f;
+                if (_door.Valid)
+                {
+                    float gl = _door.X - _door.Width * 0.5f - 0.03f;
+                    float gr = _door.X + _door.Width * 0.5f + 0.03f;
+                    if (gl - x0 > 0.05f)
+                        kit.Box(new Vector3((x0 + gl) * 0.5f, 0.30f, pz), new Vector3(gl - x0, 0.60f, 0.66f), 2.2f);
+                    if (x1 - gr > 0.05f)
+                        kit.Box(new Vector3((gr + x1) * 0.5f, 0.30f, pz), new Vector3(x1 - gr, 0.60f, 0.66f), 2.2f);
+                }
+                else
+                {
+                    kit.Box(new Vector3(cx, 0.30f, pz), new Vector3(w, 0.60f, 0.66f), 2.2f);
+                }
+            }
             FacadeSide(kit, m, rng, wall, x0, zBack, frontZ, H, groundH, floorH, floors, -1);
             FacadeSide(kit, m, rng, wall, x1, zBack, frontZ, H, groundH, floorH, floors, 1);
             FacadeBack(kit, m, rng, wall, x0, x1, zBack, facing, groundH, floorH, floors, H);
@@ -2072,10 +2140,77 @@ namespace StrayRat.EditorTools
             kit.Cylinder(new Vector3(x1 - 0.24f, 0.6f, frontZ + facing * 0.09f), 0.07f, H - 0.7f, 6, 1f);
 
             // ⑧ 碰撞
+            if (shop && _door.Valid)
+            {
+                StoreColliders(colRoot, x0, x1, frontZ, zBack, facing, groundH, H, inFront, inBack);
+                return;
+            }
+
             var col = new GameObject("House");
             col.transform.SetParent(colRoot, false);
             col.transform.position = new Vector3(cx, H * 0.5f, zc);
             col.AddComponent<BoxCollider>().size = new Vector3(w, H, depth);
+        }
+
+        /// <summary>
+        /// 临街铺面的碰撞：不再是一整块实心盒子，而是「楼上实体 + 一层四面墙 + 地板 + 店里的家具」，
+        /// 门口留出门洞。门洞本身由 SRBuild 生成的门扇（有碰撞）挡着 —— 只有被选中的店才会开。
+        /// 同时把这间店登记进 Stores，供 SRBuild / SRStore 使用。
+        /// </summary>
+        private static void StoreColliders(Transform colRoot, float x0, float x1, float frontZ, float zBack,
+                                           int facing, float groundH, float H, float inFront, float inBack)
+        {
+            const float t = 0.30f;
+            float w = x1 - x0;
+            float cx = (x0 + x1) * 0.5f;
+            float depth = Mathf.Abs(frontZ - zBack);
+            float zc = (frontZ + zBack) * 0.5f;
+
+            var col = new GameObject("StoreHouse");
+            col.transform.SetParent(colRoot, false);
+            Transform p = col.transform;
+
+            // 楼上整块（翻不进去）
+            Solid(p, "Up", new Vector3(cx, (H + groundH) * 0.5f, zc), new Vector3(w, H - groundH, depth));
+            // 一层：两侧墙 + 后墙（后墙连同立面那 36 公分一起算）
+            Solid(p, "W", new Vector3(x0 + t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, depth));
+            Solid(p, "E", new Vector3(x1 - t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, depth));
+            float backD = Mathf.Abs(inBack - zBack);
+            Solid(p, "Back", new Vector3(cx, groundH * 0.5f, (inBack + zBack) * 0.5f), new Vector3(w, groundH, backD));
+
+            // 正面：玻璃幕墙那一层（立面到店内墙面 36 公分），门口留洞，门上一道门楣
+            float fz = (frontZ + inFront) * 0.5f;
+            float fd = Mathf.Abs(frontZ - inFront);
+            float dl = _door.X - _door.Width * 0.5f;
+            float dr = _door.X + _door.Width * 0.5f;
+            float doorTop = _door.Bottom + _door.Height;
+            if (dl - x0 > 0.05f)
+                Solid(p, "FrontW", new Vector3((x0 + dl) * 0.5f, groundH * 0.5f, fz), new Vector3(dl - x0, groundH, fd));
+            if (x1 - dr > 0.05f)
+                Solid(p, "FrontE", new Vector3((dr + x1) * 0.5f, groundH * 0.5f, fz), new Vector3(x1 - dr, groundH, fd));
+            Solid(p, "Lintel", new Vector3(_door.X, (doorTop + groundH) * 0.5f, fz), new Vector3(dr - dl, groundH - doorTop, fd));
+
+            // 地板：整栋楼一层 + 门口伸出去的那一段门槛（勒脚断口里，0.53 米）
+            Solid(p, "Floor", new Vector3(cx, ShopFloorY - 0.25f, zc), new Vector3(w, 0.5f, depth));
+            float zOut = frontZ + facing * 0.53f;
+            Solid(p, "Threshold", new Vector3(_door.X, ShopFloorY - 0.25f, (frontZ + zOut) * 0.5f),
+                  new Vector3(dr - dl + 0.06f, 0.5f, Mathf.Abs(zOut - frontZ)));
+
+            // 店里的家具：货架 / 柜台 / 橱窗展台。进得去的店，里面的东西也必须真的挡人。
+            foreach ((Vector3 c, Vector3 s) in _fixtures) Solid(p, "Fixture", c, s);
+
+            float rz0 = Mathf.Min(inFront, inBack), rz1 = Mathf.Max(inFront, inBack);
+            Stores.Add(new StoreSpec
+            {
+                DoorCenter = new Vector3(_door.X, ShopFloorY, _door.PlaneZ),
+                DoorWidth = _door.Width,
+                DoorHeight = _door.Height,
+                Facing = facing,
+                Center = new Vector3(cx, ShopFloorY, (inFront + inBack) * 0.5f),
+                RoomMin = new Vector3(x0 + t, 0f, rz0),
+                RoomMax = new Vector3(x1 - t, groundH, rz1),
+                AutoDoor = false,
+            });
         }
 
         private static Material PickWall(MatSet m, System.Random rng, bool backRow)
@@ -2348,27 +2483,58 @@ namespace StrayRat.EditorTools
             Vector3 up = Vector3.up;
             float hh = y1 - y0, cy = (y0 + y1) * 0.5f;
 
-            // 洞口四壁
-            kit.Use(m.trim);
-            Frame(kit, new Vector3(x0, cy, zFront) - outN * 0.17f, outN, up, 0.34f, hh, 2f, right);
-            Frame(kit, new Vector3(x1, cy, zFront) - outN * 0.17f, outN, up, 0.34f, hh, 2f, -right);
-            Frame(kit, new Vector3(cx, y1, zFront) - outN * 0.17f, right, outN, iw, 0.34f, 2f, -up);
-            Frame(kit, new Vector3(cx, y0, zFront) - outN * 0.17f, right, outN, iw, 0.34f, 2f, up);
-
             int bays = Mathf.Max(2, Mathf.RoundToInt(iw / 1.9f));
             float bayW = iw / bays;
             // 门放在中间那一格：放在最边上会和邻店的隔墙糊在一起，远看就"没有门"。
             int doorBay = bays >= 3 ? bays / 2 : (rng.NextDouble() < 0.5 ? 0 : bays - 1);
 
+            // 门的尺寸 / 位置提前算：洞口底边、铝槛、店里的橱窗展台都要给门让路。
+            // 门底落在店内地坪（0.175）上 —— 以前门底在玻璃下槛 0.62 米高处，
+            // 底下是一整条 60 公分的石勒脚，门看着能进、其实老鼠根本够不着。
+            float doorW = Mathf.Min(1.24f, bayW - 0.32f);
+            float doorX = x0 + bayW * (doorBay + 0.5f);
+            float doorBottom = ShopFloorY;
+            float doorH = Mathf.Min(2.16f, y1 - 0.08f - doorBottom);
+            float dz = zFront - outN.z * 0.075f;            // 门扇平面（往店里退）
+            float gapL = doorX - doorW * 0.5f - 0.03f;      // 勒脚 / 下槛在门口断开的两端
+            float gapR = doorX + doorW * 0.5f + 0.03f;
+
+            // 洞口四壁（底边在门口断开）
+            kit.Use(m.trim);
+            Frame(kit, new Vector3(x0, cy, zFront) - outN * 0.17f, outN, up, 0.34f, hh, 2f, right);
+            Frame(kit, new Vector3(x1, cy, zFront) - outN * 0.17f, outN, up, 0.34f, hh, 2f, -right);
+            Frame(kit, new Vector3(cx, y1, zFront) - outN * 0.17f, right, outN, iw, 0.34f, 2f, -up);
+            if (gapL - x0 > 0.02f)
+                Frame(kit, new Vector3((x0 + gapL) * 0.5f, y0, zFront) - outN * 0.17f, right, outN, gapL - x0, 0.34f, 2f, up);
+            if (x1 - gapR > 0.02f)
+                Frame(kit, new Vector3((gapR + x1) * 0.5f, y0, zFront) - outN * 0.17f, right, outN, x1 - gapR, 0.34f, 2f, up);
+
+            // 门洞落地那一段：墙厚里的两侧立面（勒脚断口内侧）+ 门槛石 + 门里一截地砖。
+            // 不补的话，从门口斜着看能直接看进墙体里。
+            float revealIn = zFront - outN.z * 0.13f;       // 勒脚内表面
+            float revealBack = zFront - outN.z * 0.38f;     // 店内地砖起点再往里 2 公分
+            float revealZ = (revealIn + revealBack) * 0.5f;
+            float revealD = Mathf.Abs(revealIn - revealBack);
+            kit.Use(m.granite);
+            Frame(kit, new Vector3(gapL, y0 * 0.5f, revealZ), Vector3.forward, up, revealD, y0, 1.5f, Vector3.right);
+            Frame(kit, new Vector3(gapR, y0 * 0.5f, revealZ), Vector3.forward, up, revealD, y0, 1.5f, Vector3.left);
+            float sillOut = zFront + outN.z * 0.53f;
+            kit.Box(new Vector3(doorX, (0.10f + ShopFloorY + 0.002f) * 0.5f, (sillOut + revealIn) * 0.5f),
+                    AxisSize(right, gapR - gapL, ShopFloorY + 0.002f - 0.10f, Mathf.Abs(sillOut - revealIn)), 1.5f);
+            kit.Use(m.shopFloorGloss);
+            kit.Quad(new Vector3(gapL, ShopFloorY + 0.001f, revealIn), new Vector3(gapR, ShopFloorY + 0.001f, revealIn),
+                     new Vector3(gapR, ShopFloorY + 0.001f, revealBack), new Vector3(gapL, ShopFloorY + 0.001f, revealBack),
+                     1.2f, Vector3.up);
+
             // 玻璃后面永远是亮着的店堂：幕墙是透明的，里面要是一块黑的，玻璃就成了一面黑镜子。
             // （以前是 74% 营业、26% 挂暗玻璃；现在统一成透明幕墙，不再有暗玻璃挡脸的铺子。）
             _openShops++;
-            ShopInside(kit, m, rng, x0, x1, zFront, zBack, outN, y0, y1);
+            ShopInside(kit, m, rng, x0, x1, zFront, zBack, outN, y0, y1, doorX, doorW);
 
             // ── 玻璃幕墙 ─────────────────────────────────────────────────
             // 和超市/肉店的入口用同一套做法（见 GlazeSpan）：透明玻璃 + 斜向反光 + 铝框。
-            // 只有一处不同：这里的门是固定扇 —— 街边铺子只让看、不让进，
-            // 玩家撞在整栋楼那个实心 BoxCollider 上（见 House 末尾），所以不需要自动门。
+            // 门扇不在这里画：它是 SRBuild 生成的独立物体（SRStore），平时关着、有碰撞；
+            // 被抽中的那几间店才会虚掩 / 露出缺口，让老鼠钻进去。
             float gz = zFront + outN.z * 0.015f;
             for (int i = 0; i < bays; i++)
             {
@@ -2397,7 +2563,11 @@ namespace StrayRat.EditorTools
 
             // 铝框：底槛 / 顶槛 / 竖梃 / 上亮子横档（框比玻璃凸出 4 公分，正面才有一条金属亮边）
             kit.Use(m.shopAlu);
-            kit.Box(new Vector3(cx, y0 + 0.035f, zFront), AxisSize(right, iw, 0.07f, 0.17f), 1f);
+            // 底槛在门口断开（否则门洞里横着一根 60 公分高的铝条）
+            if (gapL - x0 > 0.02f)
+                kit.Box(new Vector3((x0 + gapL) * 0.5f, y0 + 0.035f, zFront), AxisSize(right, gapL - x0, 0.07f, 0.17f), 1f);
+            if (x1 - gapR > 0.02f)
+                kit.Box(new Vector3((gapR + x1) * 0.5f, y0 + 0.035f, zFront), AxisSize(right, x1 - gapR, 0.07f, 0.17f), 1f);
             kit.Box(new Vector3(cx, y1 - 0.035f, zFront), AxisSize(right, iw, 0.07f, 0.17f), 1f);
             for (int i = 0; i <= bays; i++)
             {
@@ -2406,12 +2576,7 @@ namespace StrayRat.EditorTools
             }
             kit.Box(new Vector3(cx, y1 - 0.50f, zFront), AxisSize(right, iw, 0.06f, 0.17f), 1f);
 
-            // ── 玻璃门：凹进去 7 公分，带铝框、下踢脚和一根长拉手 ──────────
-            float doorW = Mathf.Min(1.24f, bayW - 0.32f);
-            float doorX = x0 + bayW * (doorBay + 0.5f);
-            float doorBottom = y0 + 0.02f;
-            float doorH = Mathf.Min(2.16f, hh - 0.08f);
-            float dz = zFront - outN.z * 0.075f;            // 门扇平面（往店里退）
+            // ── 玻璃门：凹进去 7 公分。门框在这里画，门扇交给 SRBuild（见上面「玻璃幕墙」的注释）──
 
             // 门框：两侧立梃 + 上槛，把这一格从"幕墙"读成"门"。
             // 用深色阳极氧化铝而不是浅色：白店堂前面一根浅灰框是没有轮廓的，
@@ -2433,57 +2598,20 @@ namespace StrayRat.EditorTools
             Panel(kit, doorX - doorW * 0.5f - 0.02f, doorX + doorW * 0.5f + 0.02f,
                   doorBottom + doorH + 0.07f, y1 - 0.07f, gz, outN, 2.4f);
 
-            // 门扇玻璃
-            kit.Use(m.shopGlass);
-            Panel(kit, doorX - doorW * 0.5f + 0.05f, doorX + doorW * 0.5f - 0.05f,
-                  doorBottom + 0.16f, doorBottom + doorH - 0.05f, dz, outN, 2.4f);
-            if (m.glare != null)
+            // 门扇（玻璃 + 窄框 + 下踢脚 + 推杆 + 告示牌）由 SRBuild 照这份登记生成。
+            _door = new DoorInfo
             {
-                kit.Use(m.glare);
-                float zg = dz + outN.z * 0.008f;
-                kit.QuadUv(new Vector3(doorX - doorW * 0.5f + 0.06f, doorBottom + 0.18f, zg),
-                           new Vector3(doorX + doorW * 0.5f - 0.06f, doorBottom + 0.18f, zg),
-                           new Vector3(doorX + doorW * 0.5f - 0.06f, doorBottom + doorH - 0.07f, zg),
-                           new Vector3(doorX - doorW * 0.5f + 0.06f, doorBottom + doorH - 0.07f, zg),
-                           new Vector2(0f, 0f), new Vector2(1f, 0f),
-                           new Vector2(1f, 1f), new Vector2(0f, 1f), outN);
-            }
+                Valid = true,
+                X = doorX,
+                Width = doorW,
+                Bottom = doorBottom,
+                Height = doorH,
+                PlaneZ = dz,
+            };
 
-            // 门扇四边窄框 + 底部踢脚（真玻璃门都有一块 15 公分的下框，扫地拖地都靠它）
-            kit.Use(m.metal);
-            kit.Box(new Vector3(doorX - doorW * 0.5f + 0.025f, doorBottom + doorH * 0.5f, dz),
-                    AxisSize(right, 0.05f, doorH, 0.05f), 1f);
-            kit.Box(new Vector3(doorX + doorW * 0.5f - 0.025f, doorBottom + doorH * 0.5f, dz),
-                    AxisSize(right, 0.05f, doorH, 0.05f), 1f);
-            kit.Box(new Vector3(doorX, doorBottom + doorH - 0.03f, dz),
-                    AxisSize(right, doorW - 0.04f, 0.06f, 0.05f), 1f);
-            kit.Box(new Vector3(doorX, doorBottom + 0.08f, dz),
-                    AxisSize(right, doorW - 0.04f, 0.16f, 0.05f), 1f);
-
-            // 横向推杆（横在 1.05 米高）+ 一小块告示牌。
-            // 竖拉手在这套光照下只剩一根 1.7 公分的细亮线，远看等于没有；
-            // 横向推杆是一整条不锈钢亮带，正好压在玻璃的暗底上，门的位置一眼就定住了。
-            kit.Use(m.steel);
-            float barY = doorBottom + 1.04f;
-            float barW = doorW * 0.62f;
-            kit.Box(new Vector3(doorX, barY, dz + outN.z * 0.058f),
-                    AxisSize(right, barW, 0.036f, 0.036f), 0.20f);
-            kit.Box(new Vector3(doorX - barW * 0.42f, barY, dz + outN.z * 0.030f),
-                    AxisSize(right, 0.036f, 0.036f, 0.070f), 0.20f);
-            kit.Box(new Vector3(doorX + barW * 0.42f, barY, dz + outN.z * 0.030f),
-                    AxisSize(right, 0.036f, 0.036f, 0.070f), 0.20f);
-
-            // 门上的告示牌：营业时间/推拉提示，白纸牌贴在玻璃内侧 1.45 米高
-            kit.Use(m.priceTag);
-            kit.Plate(new Vector3(doorX + doorW * 0.22f, doorBottom + 1.46f, dz + outN.z * 0.025f),
-                      new Vector3(0.13f, 0.09f, 0.006f), 0.10f, outN);
-
-            // 门槛石 + 门外脚垫：进门第一眼的地面分界线
-            kit.Use(m.granite);
-            kit.Box(new Vector3(doorX, 0.03f, zFront + outN.z * 0.20f),
-                    AxisSize(right, doorW + 0.30f, 0.06f, 0.42f), 1.5f);
+            // 门外脚垫（门槛石在上面「门洞落地」那一段，和勒脚断口一起画）
             kit.Use(m.shopMat);
-            kit.Box(new Vector3(doorX, CurbHeight + 0.007f, zFront + outN.z * 0.72f),
+            kit.Box(new Vector3(doorX, CurbHeight + 0.007f, zFront + outN.z * 0.88f),
                     AxisSize(right, doorW - 0.18f, 0.014f, 0.66f), 0.42f);
 
             _ = iw;
@@ -2540,7 +2668,7 @@ namespace StrayRat.EditorTools
         /// </remarks>
         private static void ShopInside(MeshKit kit, MatSet m, System.Random rng,
                                        float x0, float x1, float zFront, float zBack,
-                                       Vector3 outN, float y0, float y1)
+                                       Vector3 outN, float y0, float y1, float doorX, float doorW)
         {
             Vector3 right = Vector3.Cross(Vector3.up, outN);
             float w = x1 - x0;
@@ -2578,6 +2706,8 @@ namespace StrayRat.EditorTools
                 float ux = x0 + 0.55f + unitW * (u + 0.5f);
                 kit.Use(m.wood);
                 kit.Box(new Vector3(ux, 0.92f, backZ), new Vector3(unitW - 0.12f, 1.80f, 0.34f), 1.2f);
+                // 货架板向外伸到 0.40 进深，碰撞按 0.62 算（背板 + 板子）
+                _fixtures.Add((new Vector3(ux, 0.92f, backZ + outN.z * 0.12f), new Vector3(unitW - 0.12f, 1.80f, 0.60f)));
                 for (int s = 0; s < 3; s++)
                 {
                     float sy = 0.42f + s * 0.60f;
@@ -2600,14 +2730,29 @@ namespace StrayRat.EditorTools
             // 柜台：离街一两米，斜对着门
             float counterX = rng.NextDouble() < 0.5 ? x0 + w * 0.30f : x0 + w * 0.70f;
             float counterZ = zFront - outN.z * 1.55f;
+            // 窄铺子里 2 米长的柜台可能正好横在门后（离门 1.2 米，和橱窗展台之间只剩 13 公分），
+            // 老鼠一进门就被堵死。门后留不出 0.6 米的通道就把柜台挪到店的另一头。
+            {
+                float c0 = counterX - 1.03f, c1 = counterX + 1.03f;
+                float d0 = doorX - doorW * 0.5f, d1 = doorX + doorW * 0.5f;
+                float overlap = Mathf.Max(0f, Mathf.Min(c1, d1) - Mathf.Max(c0, d0));
+                if (doorW - overlap < 0.6f)
+                    counterX = doorX > x0 + w * 0.5f ? x0 + 1.15f : x1 - 1.15f;
+            }
             kit.Use(m.wood);
             kit.Box(new Vector3(counterX, 0.50f, counterZ), new Vector3(2.0f, 1.00f, 0.62f), 1.2f);
+            _fixtures.Add((new Vector3(counterX, 0.50f, counterZ), new Vector3(2.06f, 1.04f, 0.68f)));
             kit.Use(m.trim);
             kit.Box(new Vector3(counterX, 1.02f, counterZ), new Vector3(2.06f, 0.05f, 0.68f), 1f);
 
             // 橱窗展台：紧贴玻璃的一排低台。
-            // 没有它，透明玻璃后面只剩一间空白的白墙房间，远看就是"没装修的毛坯"。
-            // 中间留出 1.8 米 —— 门就开在中间那一格，展台不能怼在门口。
+            // 没有它，透明玻璃后面只剩一间空白的白墙房间，远看就"没装修的毛坯"。
+            // 原来中间固定留 1.8 米，但门不一定在正中（偶数格 / 只有两格时门偏到一边），
+            // 展台会正好堵在门后。现在按门的实际位置让出一条通道（门宽 + 两边各 0.45 米）。
+            // 随机数的取用顺序和以前一模一样（先按原范围算件数、每件照常取数），
+            // 这样整条街其余的随机布局不会因为这里而全部变样。
+            float lane0 = doorX - doorW * 0.5f - 0.45f;
+            float lane1 = doorX + doorW * 0.5f + 0.45f;
             float displayZ = zFront - outN.z * 0.78f;
             for (int side = 0; side < 2; side++)
             {
@@ -2615,26 +2760,44 @@ namespace StrayRat.EditorTools
                 float ax1 = side == 0 ? x0 + w * 0.5f - 0.90f : x1 - 0.45f;
                 if (ax1 - ax0 < 0.75f) continue;
 
-                kit.Use(m.shopPanel);
-                kit.Box(new Vector3((ax0 + ax1) * 0.5f, 0.46f, displayZ),
-                        new Vector3(ax1 - ax0, 0.92f, 0.60f), 1.3f);
-                kit.Use(m.trim);
-                kit.Box(new Vector3((ax0 + ax1) * 0.5f, 0.94f, displayZ),
-                        new Vector3(ax1 - ax0 + 0.06f, 0.05f, 0.66f), 1f);
+                // 让开门后通道：通道在展台的哪一边就从哪一边截掉
+                float bx0 = ax0, bx1 = ax1;
+                if (lane1 > bx0 && lane0 < bx1)
+                {
+                    if (lane0 - bx0 >= bx1 - lane1) bx1 = lane0;
+                    else bx0 = lane1;
+                }
+                bool draw = bx1 - bx0 >= 0.5f;
+
+                if (draw)
+                {
+                    kit.Use(m.shopPanel);
+                    kit.Box(new Vector3((bx0 + bx1) * 0.5f, 0.46f, displayZ),
+                            new Vector3(bx1 - bx0, 0.92f, 0.60f), 1.3f);
+                    kit.Use(m.trim);
+                    kit.Box(new Vector3((bx0 + bx1) * 0.5f, 0.94f, displayZ),
+                            new Vector3(bx1 - bx0 + 0.06f, 0.05f, 0.66f), 1f);
+                    _fixtures.Add((new Vector3((bx0 + bx1) * 0.5f, 0.48f, displayZ), new Vector3(bx1 - bx0 + 0.06f, 0.96f, 0.66f)));
+                }
 
                 // 台面上一排样品（沿用货架那套纯色，别把包装贴图糊到 12 厘米的盒子上）
                 int n = Mathf.Clamp(Mathf.RoundToInt((ax1 - ax0) / 0.42f), 1, 6);
                 for (int g = 0; g < n; g++)
                 {
-                    float gx = Mathf.Lerp(ax0 + 0.16f, ax1 - 0.16f, n == 1 ? 0.5f : g / (float)(n - 1));
+                    float gt = n == 1 ? 0.5f : g / (float)(n - 1);
                     float gh = 0.16f + (float)rng.NextDouble() * 0.16f;
                     // 橱窗里摆的是"商品"，用包装色板；纯色板那几个灰盒子远看像一排水泥墩
                     Material pm = m.product != null && m.product.Length > 0
                         ? m.product[rng.Next(m.product.Length)]
                         : goods[rng.Next(goods.Length)];
+                    float jz = ((float)rng.NextDouble() - 0.5f) * 0.16f;
+                    float gw = 0.15f + (float)rng.NextDouble() * 0.09f;
+                    if (!draw) continue;
+
+                    float gx = Mathf.Lerp(bx0 + 0.16f, bx1 - 0.16f, gt);
                     kit.Use(pm);
-                    kit.Box(new Vector3(gx, 0.965f + gh * 0.5f, displayZ + ((float)rng.NextDouble() - 0.5f) * 0.16f),
-                            new Vector3(0.15f + (float)rng.NextDouble() * 0.09f, gh, 0.20f), 1f);
+                    kit.Box(new Vector3(gx, 0.965f + gh * 0.5f, displayZ + jz),
+                            new Vector3(gw, gh, 0.20f), 1f);
                 }
             }
         }

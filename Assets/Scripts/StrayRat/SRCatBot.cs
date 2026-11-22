@@ -1,5 +1,5 @@
 // @role 单人模式的猫 bot：沿后巷来回踱步；老鼠进了它的视野（锥形 + 不被墙挡）就追，追丢了回到路线上。只在房主机器上跑，抓人走 SRGame 的正常流程。
-// @calls SRGame SRRole SRHud SRLevelDirector SRSpill
+// @calls SRGame SRRole SRHud SRLevelDirector SRSpill SRStore
 // @tune Speed:float:0.3-3:巡逻步速（米/秒）
 // @tune ChaseSpeed:float:1-5:追击速度（米/秒），低于老鼠冲刺 3.9
 // @tune SightDist:float:3-25:视野距离（米）
@@ -95,6 +95,77 @@ namespace StrayRat
 
         public bool Chasing => _chasing;
 
+        // 听到店里的响动（SRStorePuzzle 的「易拉罐地面」）：跑到那间店门口，守一会儿再走。
+        private bool _investigating;
+        private float _lingerUntil;
+
+        /// <summary>服务器：去 point 看看（当成「最后看见老鼠的位置」去追），到了以后守 linger 秒。</summary>
+        public void Investigate(Vector3 point, float linger)
+        {
+            _chasing = true;
+            _investigating = true;
+            _lastSeen = point;
+            // 路可能很长：多给一段「看不见也不放弃」的时间
+            _lost = -Mathf.Max(0f, linger + 8f);
+            _lingerUntil = -1f;
+            _investigateLinger = linger;
+        }
+
+        private float _investigateLinger;
+
+        // ── 看门猫：店里易拉罐一响，在街对面生成一只，过马路到店门口来回踱步 ──
+        private bool _guard;
+        private bool _leaving;
+        private float _paceSeconds;
+        private float _paceUntil = -1f;
+        private Vector3[] _paceRoute;
+        private Vector3 _home;
+
+        public bool IsGuard => _guard;
+
+        /// <summary>
+        /// 服务器：变成看门猫。从 spawn（街对面）径直走过马路到 a，在 a ↔ b 之间来回踱 paceSeconds 秒，
+        /// 再走回 spawn 消失。中途看见老鼠照常追；追丢了回来接着踱。
+        /// 为什么不让巡逻的猫走过来：bot 没有寻路，隔着整排楼根本走不到店门口。
+        /// </summary>
+        public void BeginGuard(Vector3 spawn, Vector3 a, Vector3 b, float paceSeconds)
+        {
+            _guard = true;
+            _leaving = false;
+            _paceSeconds = paceSeconds;
+            _paceUntil = -1f;
+            _home = spawn;
+            _paceRoute = new[] { a, b };
+            route = _paceRoute;
+            _idx = 0;
+            _dir = 1;
+            _chasing = false;
+            _investigating = false;
+            _lost = 0f;
+            _wait = 0f;
+            _stuckUntil = 0f;
+            transform.position = Ground(spawn);
+            Vector3 look = a - spawn;
+            look.y = 0f;
+            if (look.sqrMagnitude > 1e-3f) transform.rotation = Quaternion.LookRotation(look.normalized);
+        }
+
+        /// <summary>服务器：又响了一次 —— 踱步时间重新计满（已经在往回走就掉头回来）。</summary>
+        public void ExtendGuard()
+        {
+            if (!_guard) return;
+            if (_leaving)
+            {
+                _leaving = false;
+                route = _paceRoute;
+                _idx = 0;
+                _dir = 1;
+                _paceUntil = -1f;
+                return;
+            }
+            if (_paceUntil > 0f) _paceUntil = Time.time + _paceSeconds;
+        }
+
         /// <summary>按关卡改速度和视野（SRLevelDirector 换关时调用）。</summary>
         public void Configure(float patrolSpeed, float chaseSpeedValue, float sight)
         {
@@ -108,6 +179,7 @@ namespace StrayRat
         {
             _stuckUntil = 0f;
             _chasing = false;
+            _investigating = false;
             _lost = 0f;
             _wait = 0f;
             _idx = route != null && route.Length > 1 ? 1 : 0;
@@ -144,7 +216,8 @@ namespace StrayRat
 
             if (see)
             {
-                if (!_chasing) OnSpotted();
+                if (!_chasing || _investigating) OnSpotted();
+                _investigating = false;
                 _chasing = true;
                 _lost = 0f;
                 _lastSeen = target.transform.position;
@@ -171,12 +244,45 @@ namespace StrayRat
             flat.y = 0f;
             float dist = flat.magnitude;
 
+            if (_guard && !_chasing && dist < 0.6f)
+            {
+                // 回到街对面了：消失
+                if (_leaving)
+                {
+                    Destroy(gameObject);
+                    return;
+                }
+                // 第一次走到店门口才开始计时
+                if (_paceUntil < 0f) _paceUntil = Time.time + _paceSeconds;
+            }
+
+            if (_guard && !_leaving && !_chasing && _paceUntil > 0f && Time.time > _paceUntil)
+            {
+                _leaving = true;
+                route = new[] { _home };
+                _idx = 0;
+                return;
+            }
+
             if (!_chasing && dist < 0.5f)
             {
                 _wait += Time.deltaTime;
                 if (_wait < turnPause) return;
                 _wait = 0f;
                 StepRoute();
+                return;
+            }
+
+            // 听见响动跑过来的：到了门口先守着，左右张望，守够了再放弃。
+            if (_investigating && dist < 0.8f)
+            {
+                if (_lingerUntil < 0f) _lingerUntil = Time.time + _investigateLinger;
+                if (Time.time < _lingerUntil)
+                {
+                    Face(new Vector3(Mathf.Sin(Time.time * 1.3f), 0f, Mathf.Cos(Time.time * 1.3f)));
+                    return;
+                }
+                GiveUp();
                 return;
             }
 
@@ -191,6 +297,15 @@ namespace StrayRat
 
             Vector3 move = Steer(flat / dist, target);
             Vector3 next = transform.position + move * (moveSpeed * Time.deltaTime);
+
+            // 猫太大，进不了店：这一步会跨进某间店就原地不动（门口的猫挡也会挡住它的视线，
+            // 老鼠躲在店里几秒后它就会放弃追击）。巡逻时直接掉头。
+            if (SRStore.CatBlocked(transform.position, next))
+            {
+                if (!_chasing) StepRoute();
+                return;
+            }
+
             transform.position = Ground(next);
             Face(move);
         }
@@ -211,6 +326,7 @@ namespace StrayRat
         private void GiveUp()
         {
             _chasing = false;
+            _investigating = false;
             _lost = 0f;
             _wait = 0f;
 

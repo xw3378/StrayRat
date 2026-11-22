@@ -10,6 +10,10 @@
 // @tune GhostSpeedMultiplier:float:0.5-2:被抓住后幽灵状态的移速倍率
 // @tune LookSensitivity:float:0.5-6:按住右键时的转视角灵敏度（度/像素）
 // @tune Gravity:float:-40--5:重力加速度（米/秒²）
+// @tune RatRadius:float:0.05-0.2:老鼠碰撞半径（米）。比店门虚掩的缝窄，钻得进去
+// @tune RatHeight:float:0.2-0.4:老鼠碰撞高度（米）。比黏液店门底下的缺口矮
+// @tune CatRadius:float:0.12-0.35:猫碰撞半径（米）。比店门的缝宽，挤不进去
+// @tune CatHeight:float:0.35-0.8:猫碰撞高度（米）。比黏液店门底下的缺口高
 
 using Unity.Netcode;
 using UnityEngine;
@@ -76,6 +80,16 @@ namespace StrayRat
         [Tooltip("上台阶时眼位的跟随速度。太小会像电梯，太大就等于没平滑。")]
         [SerializeField] private float eyeFollowSharpness = 16f;
 
+        [Header("Body (CharacterController per role)")]
+        [Tooltip("老鼠碰撞半径（米）。店门虚掩的缝约 0.25~0.38 米，老鼠直径要比它小。")]
+        [SerializeField] private float ratRadius = 0.08f;
+        [Tooltip("老鼠碰撞高度（米）。黏液店门底下的缺口 0.42 米。")]
+        [SerializeField] private float ratHeight = 0.30f;
+        [Tooltip("猫碰撞半径（米）。直径 0.40 > 店门的缝，挤不进去。")]
+        [SerializeField] private float catRadius = 0.20f;
+        [Tooltip("猫碰撞高度（米）。高过黏液店门底下的缺口。")]
+        [SerializeField] private float catHeight = 0.50f;
+
         private CharacterController _controller;
         private SRRole _role;
         private float _yaw;
@@ -126,6 +140,26 @@ namespace StrayRat
         public void SetRoleEyeHeight(bool isCat)
         {
             _eyeHeight = isCat ? catEyeHeight : ratEyeHeight;
+            SetRoleBody(isCat);
+        }
+
+        /// <summary>
+        /// 分角色之后改碰撞体：猫和老鼠用的是同一个预制体，原来碰撞也一样大（半径 0.11）——
+        /// 于是「门缝只让老鼠钻」做不出来。现在老鼠瘦一圈、猫胖一圈，底面始终贴在脚下。
+        /// </summary>
+        public void SetRoleBody(bool isCat)
+        {
+            if (_controller == null) _controller = GetComponent<CharacterController>();
+            if (_controller == null) return;
+
+            float r = isCat ? catRadius : ratRadius;
+            float h = Mathf.Max(isCat ? catHeight : ratHeight, r * 2f + 0.01f);
+            _controller.radius = r;
+            _controller.height = h;
+            _controller.center = new Vector3(0f, h * 0.5f, 0f);
+            _controller.skinWidth = Mathf.Min(_controller.skinWidth, r * 0.15f);
+            // 台阶高度不能超过身高（Unity 的限制），老鼠 0.30 高，0.20 的台阶照旧
+            _controller.stepOffset = Mathf.Min(0.20f, h - 0.02f);
         }
 
         public override void OnNetworkSpawn()

@@ -1,5 +1,5 @@
-// @role 绿色黏液：街区 1-3 每关、联机每回合各藏一瓶。活着的老鼠碰到就捡起，随时按 F 在脚下倒出一滩半径 2 米的亮绿黏液；猫（玩家或 bot）第一次踩进去就被黏住 2 秒，不能走也不能抓，老鼠照常能在里面跑。没被踩到的黏液 6 秒后干掉。服务器判定，所有屏幕画瓶子和黏液。
-// @calls SRGame SRRole SRCatBot SRHud
+// @role 绿色黏液：街区 1-3 每关、联机每回合各藏一瓶 —— 放在这一关抽中的「黏液店」正中（没有店时退回原来的藏点）。活着的老鼠碰到就捡起，随时按 F 在脚下倒出一滩半径 2 米的亮绿黏液；猫（玩家或 bot）第一次踩进去就被黏住 2 秒，不能走也不能抓，老鼠照常能在里面跑。没被踩到的黏液 6 秒后干掉。服务器判定，所有屏幕画瓶子和黏液。
+// @calls SRGame SRRole SRCatBot SRHud SRStore SRStorePuzzle
 // @tune SpillRadius:float:0.5-5:黏液半径（米），也是猫被黏住的判定范围
 // @tune StuckSeconds:float:0.5-6:猫被黏住多久（秒）
 // @tune SpillLifetime:float:1-30:没被踩到时黏液在地上留多久（秒）
@@ -128,7 +128,16 @@ namespace StrayRat
             _puddles.Clear();
             _game.ServerSpillCleared(-1);
 
+            // 这一关抽中的黏液店（SRGame 在调这里之前已经摆好店门）：瓶子放店堂正中。
+            // 冰箱关没有店也没有猫，TrySpotFor 也找不到点 —— 不放。
             bool found = TrySpotFor(mask, out Spot spot);
+            if (found && SRStore.TryGetSpillStore(out SRStore store))
+            {
+                // 谜题的终点（台阶顶上 / 迷宫最深处 / 铁笼里）；没有谜题就是店堂中间
+                _game.ServerSetSpillPickup(true, store.GoalPoint);
+                return;
+            }
+
             _game.ServerSetSpillPickup(found, found ? Resolve(spot) : Vector3.zero);
         }
 
@@ -189,6 +198,10 @@ namespace StrayRat
                 {
                     if (role == null || !role.IsRat || role.Caught || role.HasSpill) continue;
                     if (!Near(role.transform.position, bottle, pickupRange)) continue;
+                    // 店里的瓶子：隔着货架 / 铁笼 / 台子边沿够不着，得真的走到跟前
+                    if (SRStore.Containing(bottle) != null &&
+                        !SRStorePuzzle.ClearLine(role.transform.position + Vector3.up * 0.2f, bottle + Vector3.up * 0.12f,
+                                                 role.transform, null)) continue;
 
                     role.ServerSetHasSpill(true);
                     _game.ServerSetSpillPickup(false, bottle);

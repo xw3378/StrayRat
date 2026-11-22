@@ -1,6 +1,6 @@
-// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 同时排出两条气味线（黄色→最近奶酪，深棕橙→最近井盖/下水道）；跑动时上报脚步声。
+// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 同时排出两条气味线（黄色→最近奶酪，奶酪在店里时绕进店门；深棕橙→最近井盖/下水道）；跑动时上报脚步声。
 //       死了变成鬼魂后：收不了奶酪，但仍然能 R 嗅、能 Q 报点、能聊天，猫也抓不到它。
-// @calls SRRole SRMover SRGame SRCheese SRCat SRHud SRManhole SRSewerAtmosphere SRSpill
+// @calls SRRole SRMover SRGame SRCheese SRCat SRHud SRManhole SRSewerAtmosphere SRSpill SRStore SRStorePuzzle
 // @tune PickupRange:float:0.5-4:收奶酪判定距离（米）
 // @tune InteractRange:float:0.5-5:拉杆判定距离（米）
 // @tune SoundInterval:float:0.2-2:脚步声上报间隔（秒），越小猫听得越勤
@@ -10,6 +10,7 @@
 // @tune TrailScreenHeight:float:0.05-0.5:气味线起点在屏幕上的高度（0 底 1 顶），起点贴地在脚前
 
 using MPBlocks.Gameplay;
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -125,6 +126,14 @@ namespace StrayRat
                     return;
                 }
 
+                // 叼着奶酪也得能下井 —— 窝在下水道里。原来这里直接 return，联机时奶酪根本送不下去。
+                SRManhole carryHole = SRManhole.Nearest(transform.position, interactRange);
+                if (carryHole != null)
+                {
+                    RequestTravelServerRpc(carryHole.Id);
+                    return;
+                }
+
                 SRHud hud = SRHud.Instance;
                 if (hud != null) hud.Toast("TAKE IT TO THE SEWER STASH");
                 return;
@@ -143,6 +152,16 @@ namespace StrayRat
             }
 
             SRCheese nearestCheese = FindNearestCheese(out float cheeseDistance);
+
+            // 店里的拉杆（双拉杆铁笼）：比奶酪近就先拉它
+            if (!_role.Caught &&
+                SRStorePuzzle.NearestLever(transform.position, 1.2f, out SRStorePuzzle storeLever, out int leverIndex, out float storeLeverDist) &&
+                (nearestCheese == null || storeLeverDist < cheeseDistance))
+            {
+                RequestStoreLeverServerRpc(storeLever.Store.StoreId, leverIndex);
+                return;
+            }
+
             SRManhole manhole = SRManhole.Nearest(transform.position, interactRange);
             float manholeDistance = manhole != null
                 ? Vector3.Distance(manhole.transform.position, transform.position)
@@ -178,6 +197,14 @@ namespace StrayRat
             if (_role.Caught) return;
 
             RequestCheeseServerRpc(nearestCheese.NetworkObjectId);
+        }
+
+        [ServerRpc]
+        private void RequestStoreLeverServerRpc(int storeId, int index, ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer || _role == null) return;
+            SRGame game = SRGame.Instance;
+            if (game != null) game.ServerPullStoreLever(storeId, index, _role);
         }
 
         // ── 食物：在店里偷吃一口 ───────────────────────────────────────
@@ -271,6 +298,15 @@ namespace StrayRat
             if (distance > pickupRange * 1.5f)
             {
                 Debug.Log("[SR] 收奶酪被拒：距离 " + distance.ToString("F2") + "m 超出判定");
+                return;
+            }
+
+            // 店里的奶酪（谜题终点）：隔着货架 / 箱子 / 台子边沿够不着，得真的走到跟前
+            if (SRStore.Containing(cheese.transform.position) != null &&
+                !SRStorePuzzle.ClearLine(transform.position + Vector3.up * 0.2f, cheese.transform.position + Vector3.up * 0.08f,
+                                         transform, cheese.transform))
+            {
+                Debug.Log("[SR] 收奶酪被拒：中间有东西挡着");
                 return;
             }
 
@@ -374,7 +410,7 @@ namespace StrayRat
             line.useWorldSpace = true;
             line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             line.receiveShadows = false;
-            line.positionCount = 20;
+            line.positionCount = 32;
             line.gameObject.SetActive(false);
             return line;
         }
@@ -443,18 +479,51 @@ namespace StrayRat
             return hit;
         }
 
+        private readonly List<Vector3> _trailPts = new List<Vector3>(4);
+
+        /// <summary>沿折线按长度取点（t = 0..1）。</summary>
+        private static Vector3 AlongPolyline(List<Vector3> pts, float total, float t)
+        {
+            if (pts.Count == 1 || total < 1e-4f) return pts[0];
+            float want = t * total;
+            for (int i = 1; i < pts.Count; i++)
+            {
+                float seg = Vector3.Distance(pts[i - 1], pts[i]);
+                if (want <= seg || i == pts.Count - 1)
+                    return Vector3.Lerp(pts[i - 1], pts[i], seg < 1e-4f ? 1f : Mathf.Clamp01(want / seg));
+                want -= seg;
+            }
+            return pts[pts.Count - 1];
+        }
+
         /// <summary>画一条从鼻子前方飘向目标的气味线；phase 让两条线的摆动错开，不至于叠成一条。</summary>
         private void DrawTrail(LineRenderer line, Vector3? target, Color color, float life, float phase)
         {
             Vector3 from = TrailStart();
             Vector3 to = target ?? from + transform.forward * 3f;
 
+            // 目标在某间店里、而老鼠还在店外：气味不穿墙，先飘到门外、穿过门洞，再进店找到奶酪。
+            _trailPts.Clear();
+            _trailPts.Add(from);
+            SRStore store = target.HasValue ? SRStore.Containing(to) : null;
+            if (store != null && !store.Contains(transform.position, 0.2f))
+            {
+                _trailPts.Add(store.DoorOutside);
+                _trailPts.Add(store.DoorInside);
+            }
+            _trailPts.Add(to);
+
+            float total = 0f;
+            for (int i = 1; i < _trailPts.Count; i++) total += Vector3.Distance(_trailPts[i - 1], _trailPts[i]);
+            bool routed = _trailPts.Count > 2;
+
             int count = line.positionCount;
             for (int i = 0; i < count; i++)
             {
                 float t = i / (float)(count - 1);
-                Vector3 p = Vector3.Lerp(from, to, t);
-                p.y += Mathf.Sin(t * Mathf.PI) * 0.25f;
+                Vector3 p = AlongPolyline(_trailPts, total, t);
+                // 绕门走时拱得低一点：门洞只有两米多高，而且贴地才看得出是「从门缝飘出来的」
+                p.y += Mathf.Sin(t * Mathf.PI) * (routed ? 0.12f : 0.25f);
                 p.x += Mathf.Sin(t * 7f + Time.time * 3f + phase) * 0.06f;
                 line.SetPosition(i, p);
             }

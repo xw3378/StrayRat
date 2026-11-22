@@ -324,6 +324,16 @@ namespace StrayRat
         private void HandleCaughtChanged(bool previous, bool current) => ApplyCaught();
         private void HandleCarryingChanged(bool previous, bool current) => ApplyCarry();
 
+        private Vector3 _ratBaseScale = Vector3.zero;
+        private Vector3 _catBaseScale = Vector3.zero;
+
+        private static void ScaleBody(GameObject body, ref Vector3 baseScale, float k)
+        {
+            if (body == null) return;
+            if (baseScale == Vector3.zero) baseScale = body.transform.localScale;
+            body.transform.localScale = baseScale * k;
+        }
+
         private void ApplyRole()
         {
             bool isCat = IsCat;
@@ -336,6 +346,10 @@ namespace StrayRat
 
             if (ratBody != null) ratBody.SetActive(isRat);
             if (catBody != null) catBody.SetActive(isCat);
+
+            // 外观跟着碰撞体：老鼠小一号（0.9），猫大一号（1.12）
+            ScaleBody(ratBody, ref _ratBaseScale, 0.9f);
+            ScaleBody(catBody, ref _catBaseScale, 1.12f);
 
             // 第一人称：自己的身体只能在别人的屏幕上出现，否则相机会卡在模型里。
             if (IsOwner)
