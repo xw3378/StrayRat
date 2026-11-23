@@ -2,6 +2,9 @@
 // @calls SRStore SRGame SRRole SRCheese SRCatBot SRCat SRLevelDirector SRHud
 // @tune SprayGap:float:3-10:喷雾两次之间隔多少秒（三档：7 / 5.5 / 4.5）
 // @tune SprayWarn:float:1-4:喷之前预警多少秒（三档：2.5 / 2 / 1.5）
+// @tune SprayLeadIn:float:0-2:喷雾声比真正喷出提前多少秒开始（秒）
+// @tune SprayTail:float:0-2:喷完之后喷雾声再持续多少秒（秒）
+// @tune AlarmVolume:float:0-1:喷雾预警（红灯闪）时警报声的音量
 // @tune LeverWindow:float:2-12:两根拉杆要在多少秒内都拉下（秒）
 // @tune ClatterCooldown:float:0.5-6:易拉罐响一次之后多久才会再响（秒）
 // @tune GuardPaceSeconds:float:2-30:看门猫在店门口来回踱多久（秒）
@@ -52,6 +55,12 @@ namespace StrayRat
         public const int BitGateOpen = 4;
 
         [SerializeField] private float leverWindow = 6f;
+        [Tooltip("喷雾声比真正喷出提前多少秒开始（秒）。")]
+        [SerializeField] private float sprayLeadIn = 0.65f;
+        [Tooltip("喷完之后喷雾声再持续多少秒（秒）。")]
+        [SerializeField] private float sprayTail = 0.4f;
+        [Tooltip("喷雾预警（红灯闪）时警报声的音量。")]
+        [SerializeField] private float alarmVolume = 0.55f;
         [SerializeField] private float clatterCooldown = 2f;
         [SerializeField] private float guardPaceSeconds = 10f;
 
@@ -371,12 +380,24 @@ namespace StrayRat
                 }
                 else
                 {
-                    // 联机没有血量：被喷出店门外
+                    // 联机没有血量：被喷出店门外。嘴里叼着奶酪的话，奶酪被喷掉、落在被喷中的地方。
+                    bool dropped = false;
+                    if (rat.Carrying)
+                    {
+                        SRCheese cheese = rat.ServerCarried;
+                        rat.ServerSetCarried(null);
+                        if (cheese != null)
+                        {
+                            cheese.SetServerDropped(rat.transform.position + Vector3.up * 0.01f);
+                            dropped = true;
+                        }
+                    }
+
                     Vector3 o = Store.DoorOutside;
                     float yaw = Quaternion.LookRotation(Store.transform.forward).eulerAngles.y;
                     game.ServerTeleport(rat, new Vector3(o.x, 0.2f, o.z), yaw);
-                    game.ServerStorePuzzleEvent(Store.StoreId, EvSprayHit, 0, rat.OwnerClientId);
-                    Debug.Log("[SR] 喷雾把 " + rat.RoleLabel + " 喷出店 #" + Store.StoreId + (rat.Carrying ? "（嘴里还叼着奶酪）" : ""));
+                    game.ServerStorePuzzleEvent(Store.StoreId, EvSprayHit, dropped ? 1 : 0, rat.OwnerClientId);
+                    Debug.Log("[SR] 喷雾把 " + rat.RoleLabel + " 喷出店 #" + Store.StoreId + (dropped ? "（奶酪掉在店里）" : ""));
                 }
             }
         }
@@ -1035,16 +1056,21 @@ namespace StrayRat
                 case EvSprayWarn:
                     _warnStart = Time.time;
                     _fireAt = Time.time + arg / 10f;
+                    StartAlarm();   // 红灯一闪就响警报，喷出那一刻停
                     if (meInside && hud != null) hud.Toast("PESTICIDE SPRAY  ·  GET BEHIND SOMETHING", SRHud.AlertKind.Danger, arg / 10f + 0.5f);
                     break;
                 case EvSprayFire:
                     _fireAt = -99f;
                     foreach (Vector3 n in _nozzlePos) SpawnMist(n);
+                    // 声音：正常情况下预警时已经提前 sprayLeadIn 秒开始放了，这里只定「再响 sprayTail 秒就停」。
+                    // 中途加入、没收到预警的机器，从这一刻补放。
+                    if (_spraySrc == null || !_spraySrc.isPlaying) StartSpraySound();
+                    _sprayStopAt = Time.time + sprayTail;
                     break;
                 case EvSprayHit:
                     if (me != null && me.OwnerClientId == ratClientId && hud != null)
-                        hud.Toast(me.Carrying ? "SPRAYED OUT OF THE SHOP  ·  YOU STILL HAVE THE CHEESE"
-                                              : "SPRAYED  ·  KNOCKED OUT OF THE SHOP", SRHud.AlertKind.Danger);
+                        hud.Toast(arg == 1 ? "SPRAYED OUT OF THE SHOP  ·  YOU DROPPED THE CHEESE"
+                                           : "SPRAYED  ·  KNOCKED OUT OF THE SHOP", SRHud.AlertKind.Danger);
                     break;
                 case EvClatter:
                 {
@@ -1117,8 +1143,127 @@ namespace StrayRat
             }
         }
 
+        // ── 喷雾的声音（Resources/StrayRat/PesticideSpray）：喷前 sprayLeadIn 秒起、喷后 sprayTail 秒止 ──
+        private static AudioClip _sprayClip;
+        private static bool _sprayClipLoaded;
+        private AudioSource _spraySrc;
+        private float _sprayStopAt = -1f;
+
+        private void StartSpraySound()
+        {
+            if (!_sprayClipLoaded)
+            {
+                _sprayClipLoaded = true;
+                _sprayClip = Resources.Load<AudioClip>("StrayRat/PesticideSpray");
+                if (_sprayClip == null) Debug.LogWarning("[SR] 找不到 Resources/StrayRat/PesticideSpray");
+            }
+            if (_sprayClip == null || _nozzlePos.Count == 0) return;
+
+            if (_spraySrc == null)
+            {
+                var go = new GameObject("SpraySound");
+                go.transform.SetParent(_root, true);
+                Vector3 mid = Vector3.zero;
+                foreach (Vector3 n in _nozzlePos) mid += n;
+                go.transform.position = mid / _nozzlePos.Count;
+                _spraySrc = go.AddComponent<AudioSource>();
+                _spraySrc.clip = _sprayClip;
+                _spraySrc.playOnAwake = false;
+                _spraySrc.loop = false;
+                _spraySrc.spatialBlend = 1f;      // 3D：店里听得清，街上隐约听得见
+                _spraySrc.rolloffMode = AudioRolloffMode.Linear;
+                _spraySrc.minDistance = 2f;
+                _spraySrc.maxDistance = 20f;
+            }
+
+            _spraySrc.volume = 1f;
+            _spraySrc.time = 0f;
+            _spraySrc.Play();
+            // 万一喷的事件没到（掉线 / 回合结束），最多响到预定喷出时刻之后 sprayTail 秒。
+            _sprayStopAt = (_fireAt > Time.time ? _fireAt : Time.time) + sprayTail;
+        }
+
+        // ── 预警警报（Resources/StrayRat/SprayAlarm）：红灯开始闪时响，喷出那一刻淡出 ──
+        private static AudioClip _alarmClip;
+        private static bool _alarmClipLoaded;
+        private AudioSource _alarmSrc;
+
+        private void StartAlarm()
+        {
+            if (!_alarmClipLoaded)
+            {
+                _alarmClipLoaded = true;
+                _alarmClip = Resources.Load<AudioClip>("StrayRat/SprayAlarm");
+                if (_alarmClip == null) Debug.LogWarning("[SR] 找不到 Resources/StrayRat/SprayAlarm");
+            }
+            if (_alarmClip == null || _nozzlePos.Count == 0) return;
+
+            if (_alarmSrc == null)
+            {
+                var go = new GameObject("SprayAlarm");
+                go.transform.SetParent(_root, true);
+                Vector3 mid = Vector3.zero;
+                foreach (Vector3 n in _nozzlePos) mid += n;
+                go.transform.position = mid / _nozzlePos.Count + Vector3.up * 0.2f;
+                _alarmSrc = go.AddComponent<AudioSource>();
+                _alarmSrc.clip = _alarmClip;
+                _alarmSrc.playOnAwake = false;
+                _alarmSrc.loop = true;            // 预警比这段声音长时接着响
+                _alarmSrc.spatialBlend = 1f;
+                _alarmSrc.rolloffMode = AudioRolloffMode.Linear;
+                _alarmSrc.minDistance = 2f;
+                _alarmSrc.maxDistance = 22f;
+            }
+
+            _alarmSrc.volume = alarmVolume;
+            _alarmSrc.time = 0f;
+            _alarmSrc.Play();
+        }
+
+        private void UpdateAlarm()
+        {
+            if (_alarmSrc == null || !_alarmSrc.isPlaying) return;
+            if (_fireAt > Time.time) return;   // 还在预警：红灯在闪
+
+            // 已经喷了（或者预警被打断）：0.1 秒淡出再停，硬切会「咔」一声。
+            _alarmSrc.volume = Mathf.MoveTowards(_alarmSrc.volume, 0f, Time.deltaTime * alarmVolume / 0.1f);
+            if (_alarmSrc.volume <= 0.001f)
+            {
+                _alarmSrc.Stop();
+                _alarmSrc.volume = alarmVolume;
+            }
+        }
+
+        private void UpdateSpraySound()
+        {
+            UpdateAlarm();
+            // 预警期间，到了「喷出前 sprayLeadIn 秒」那一刻开始放。
+            if (_fireAt > Time.time && Time.time >= _fireAt - sprayLeadIn &&
+                (_spraySrc == null || !_spraySrc.isPlaying))
+            {
+                StartSpraySound();
+            }
+
+            if (_spraySrc == null || !_spraySrc.isPlaying || _sprayStopAt < 0f) return;
+
+            // 到点后用 0.08 秒淡出，硬切会「咔」一声。
+            float left = _sprayStopAt - Time.time;
+            if (left <= 0f)
+            {
+                _spraySrc.Stop();
+                _spraySrc.volume = 1f;
+                _sprayStopAt = -1f;
+            }
+            else if (left < 0.08f)
+            {
+                _spraySrc.volume = left / 0.08f;
+            }
+        }
+
         private void UpdateSprayView()
         {
+            if (_nozzlePos.Count > 0) UpdateSpraySound();
+
             if (_nozzleLights.Count > 0)
             {
                 bool warning = _fireAt > Time.time;

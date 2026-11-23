@@ -1,9 +1,12 @@
 // @role 全部界面：标题页、进局后的状态条、鬼魂聊天与报点、回合计分板。
 //       视觉照 GameTwo 的标题页复刻：Kindly Crunch 手写体、黄字、橙色按钮、暗色遮罩。
+//       交互提示（E 下井 / 存奶酪 / 吃……）是顶部任务框下面单独的一块暗底提示，鬼魂报点再排在它下面（刚出现时闪三下）；聊天仍在左下、刚到时闪三下；
+//       老鼠吱一声时右下角弹出原来那种街区小地图：所有人都能看到吱的那只老鼠（实时位置），外加自己的位置；停 2 秒、闪一下就消失。
 // @calls SRGame SRRole SRRat SRCat SRMover SRSpill NetBootstrap
 // @tune UiScale:float:0.6-2:整体界面缩放（1 为 1080p 基准）
 // @tune ToastSeconds:float:1-6:没有顶部任务框时（还没分到角色）屏幕中间提示条的停留时间（秒）
 // @tune AlertSeconds:float:1-12:提示在顶部任务框里闪现、停留多久再恢复成任务（秒）
+// @tune SqueakMapSeconds:float:0.5-6:吱一声后小地图稳定显示多久（秒），之后闪一下（约 0.45 秒）消失
 
 using System.Collections.Generic;
 using MPBlocks.Core;
@@ -37,6 +40,9 @@ namespace StrayRat
         [Tooltip("提示在顶部任务框里停留多久再恢复成任务（秒）。")]
         [SerializeField] private float alertSeconds = 6f;
 
+        [Tooltip("吱一声后小地图稳定显示多久（秒），之后闪一会儿再消失。")]
+        [SerializeField] private float squeakMapSeconds = 2f;
+
         [Tooltip("联机地址输入框的默认值。")]
         [SerializeField] private string address = "127.0.0.1";
 
@@ -52,7 +58,28 @@ namespace StrayRat
         private static readonly Color HpOn = new Color(0.86f, 0.36f, 0.30f);
         private static readonly Color Danger = new Color(1.0f, 0.42f, 0.30f);
 
-        private static readonly List<string> Toasts = new List<string>();
+        private struct ToastLine
+        {
+            public string Text;
+            public float Born;
+        }
+
+        private static readonly List<ToastLine> Toasts = new List<ToastLine>();
+
+        // 这一帧的交互提示（E 下井 / 存奶酪 / 吃……）：不再单独画一块，并进顶部任务框里。
+        private string _promptText;
+        private Color _promptColor;
+        private int _promptSize;
+
+        /// <summary>提示刚出现时闪三下（1.2 秒），快到时间时淡出。和任务框的 ALERT 闪法一样。</summary>
+        private static float FlashAlpha(float born, float until)
+        {
+            float t = Time.time - born;
+            float flash = t < 1.2f
+                ? 0.35f + 0.65f * (0.5f + 0.5f * Mathf.Cos(t * Mathf.PI * 2f * 2.5f))
+                : 0.35f;
+            return flash * Mathf.Clamp01((until - Time.time) / 0.5f);
+        }
         private static float _toastUntil;
 
         /// <summary>提示的种类，决定顶部任务框闪什么颜色。</summary>
@@ -77,6 +104,7 @@ namespace StrayRat
         private struct ChatLine
         {
             public string Text;
+            public float Born;
             public float Until;
         }
 
@@ -114,6 +142,26 @@ namespace StrayRat
 
         public static SRHud Instance { get; private set; }
 
+        /// <summary>鬼魂的输入框开着：这时候左键 / 按键不该触发游戏操作。</summary>
+        public bool ChatOpen => _chatOpen;
+
+        // ── 吱一声的小地图（雷达） ──
+        private struct Blip
+        {
+            public Vector3 Pos;
+            public string Label;
+            public bool Ghost;
+            public bool Self;
+            public bool Squeaker;
+            public bool Cat;
+        }
+
+        private readonly List<Blip> _blips = new List<Blip>();
+        private float _squeakAt = -100f;
+        private string _squeakFrom = string.Empty;
+        private ulong _squeakerId = ulong.MaxValue;
+        private Vector3 _squeakPos;
+
         private void Awake()
         {
             Instance = this;
@@ -131,7 +179,7 @@ namespace StrayRat
         public void Toast(string message, AlertKind kind = AlertKind.Info, float seconds = -1f)
         {
             if (string.IsNullOrEmpty(message)) return;
-            Toasts.Add(message);
+            Toasts.Add(new ToastLine { Text = message, Born = Time.time });
             if (Toasts.Count > 4) Toasts.RemoveAt(0);
             _toastUntil = Time.time + toastSeconds;
 
@@ -221,6 +269,7 @@ namespace StrayRat
             Chats.Add(new ChatLine
             {
                 Text = senderLabel + ": " + text,
+                Born = Time.time,
                 Until = Time.time + 10f,
             });
 
@@ -589,21 +638,37 @@ namespace StrayRat
                     if (ratComp != null)
                     {
                         Text(x, barY + 46f * k, "SNIFF IN " + ratComp.SmellCooldownRemaining.ToString("F1"), tiny, InkDim, TextAnchor.UpperLeft);
+                        float sq = ratComp.SqueakCooldownRemaining;
+                        Text(x, barY + 72f * k, sq > 0f ? "SQUEAK IN " + sq.ToString("F1") : "SQUEAK READY  ·  LEFT CLICK", tiny, InkDim, TextAnchor.UpperLeft);
                     }
 
                     // 手里有绿黏液：左栏多一行，提醒随时能按 F。
                     if (me.HasSpill)
                     {
-                        Text(x, barY + 72f * k, "GREEN SPILL  ·  PRESS F", tiny, SRSpill.SpillGreen, TextAnchor.UpperLeft);
+                        Text(x, barY + 98f * k, "GREEN SPILL  ·  PRESS F", tiny, SRSpill.SpillGreen, TextAnchor.UpperLeft);
                     }
                 }
             }
 
             DrawRatStates(w - x, y, k, mid, me);
-            DrawGhostMark(me, w, h, k);
+
             DrawChatInput(me, w, h, k);
             DrawChatLog(w, h, k);
+            // 交互提示和鬼魂报点不单独画：先收集起来，DrawGuide 把它们并进顶部任务框。
+            _promptText = null;
             DrawSewerPrompts(me, w, h, k);
+
+            // 交互提示单独一块，放在顶部任务框（h*0.035 起、高 92k）正下方；鬼魂报点再往下排。
+            float under = h * 0.035f + 92f * k + 16f * k;
+            if (!string.IsNullOrEmpty(_promptText))
+            {
+                // 左边和任务框对齐（任务框宽 cw、居中，见 DrawGuide）。
+                float cw = Mathf.Min(w * 0.62f, 980f * k);
+                string hint = me != null && me.IsRat ? "R  SNIFF   ·   LEFT CLICK  SQUEAK" : null;
+                under += DrawPromptPlate((w - cw) * 0.5f, under, _promptText, _promptSize, _promptColor, hint, k) + 10f * k;
+            }
+            DrawGhostMark(me, w, h, k, under);
+            DrawSqueakMap(me, w, h, k);
             DrawGuide(me, w, h, k);
             DrawKeyHints(me, w, h, k);
 
@@ -705,23 +770,35 @@ namespace StrayRat
             return _lanIp;
         }
 
-        /// <summary>鬼魂按 Q 报的点：一条方向 + 距离，只有活着的老鼠能用来找路。</summary>
-        private void DrawGhostMark(SRRole me, float w, float h, float k)
+        /// <summary>
+        /// 鬼魂按 Q 报的点：一条方向 + 距离，只有活着的老鼠能用来找路。
+        /// 不再单独画在屏幕上 —— 由 DrawGuide 当作一条会闪的提示并进顶部任务框（距离每帧实时更新）。
+        /// </summary>
+        private bool GhostMarkText(SRRole me, out string head, out string line)
         {
-            if (Time.time > _markUntil) return;
-            if (me == null || !me.IsRat) return;
+            head = line = null;
+            if (Time.time > _markUntil) return false;
+            if (me == null || !me.IsRat) return false;
 
             Vector3 delta = _markPosition - me.transform.position;
-            float distance = delta.magnitude;
             float degrees = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
 
             // 鬼魂自己看「已送达」，活着的同伴看「谁报的」——同一件事，两种视角。
-            string head = me.Caught
+            head = me.Caught
                 ? "MARKED AND SENT TO THE LIVING RAT"
                 : _markFrom.ToUpperInvariant() + " MARKS A CHEESE";
+            line = Mathf.RoundToInt(delta.magnitude) + " M  " + Compass(degrees);
+            return true;
+        }
 
-            Text(w * 0.5f, h * 0.150f, head, Mathf.RoundToInt(22f * k), GhostTint);
-            Text(w * 0.5f, h * 0.180f, Mathf.RoundToInt(distance) + " M  " + Compass(degrees), Mathf.RoundToInt(40f * k), Accent);
+        /// <summary>鬼魂报点：单独两行，排在交互提示下面，刚出现时闪三下。</summary>
+        private void DrawGhostMark(SRRole me, float w, float h, float k, float top)
+        {
+            if (!GhostMarkText(me, out string head, out string line)) return;
+
+            float a = Mathf.Lerp(0.55f, 1f, FlashAlpha(_markUntil - 9f, _markUntil));
+            Text(w * 0.5f, top, head, Mathf.RoundToInt(22f * k), new Color(GhostTint.r, GhostTint.g, GhostTint.b, a));
+            Text(w * 0.5f, top + 28f * k, line, Mathf.RoundToInt(40f * k), new Color(Accent.r, Accent.g, Accent.b, a));
         }
 
         private static string Compass(float degrees)
@@ -832,11 +909,14 @@ namespace StrayRat
             {
                 if (Time.time > Chats[i].Until) continue;
 
-                // 街区的画面很亮，手写体又细，垫一条暗底才读得清。
+                // 街区的画面很亮，手写体又细，垫一条暗底才读得清；刚到的那条底色闪三下。
                 GUIStyle st = Style(size, GhostTint, TextAnchor.UpperLeft);
                 Vector2 sz = st.CalcSize(new GUIContent(Chats[i].Text));
 
-                GUI.color = new Color(0f, 0f, 0f, 0.45f);
+                float flash = FlashAlpha(Chats[i].Born, Chats[i].Until);
+                Color dark = new Color(0f, 0f, 0f, 0.45f);
+                Color lit = new Color(GhostTint.r * 0.45f, GhostTint.g * 0.45f, GhostTint.b * 0.55f, 0.75f);
+                GUI.color = Color.Lerp(dark, lit, flash);
                 GUI.DrawTexture(new Rect(x - 6f * k, lineY - 2f * k, sz.x + 12f * k, sz.y + 2f * k), Texture2D.whiteTexture);
                 GUI.color = Color.white;
 
@@ -857,27 +937,48 @@ namespace StrayRat
         /// </summary>
         private void Prompt(float cx, float top, string text, int size, Color color)
         {
-            if (string.IsNullOrEmpty(text)) return;
+            // 只记下来，DrawGameHud 统一画在顶部任务框下面（一次只出一句）。
+            if (string.IsNullOrEmpty(text) || _promptText != null) return;
+            _promptText = text;
+            _promptColor = color;
+            _promptSize = size;
+        }
 
-            GUIStyle st = Style(size, color, TextAnchor.MiddleCenter);
+        /// <summary>
+        /// 交互提示的那块暗底：左边和任务框对齐，左侧一道强调色；hint 不为空时下面再加一行小字（R 嗅 / 左键吱）。
+        /// 返回这块的高度，下面的报点接着往下排。
+        /// </summary>
+        private float DrawPromptPlate(float left, float top, string text, int size, Color color, string hint, float k)
+        {
+            GUIStyle st = Style(size, color, TextAnchor.UpperLeft);
             Vector2 sz = st.CalcSize(new GUIContent(text));
-            float px = 16f, py = 6f;
-            var plate = new Rect(cx - sz.x * 0.5f - px, top - py, sz.x + px * 2f, sz.y + py * 2f);
+
+            int hintSize = Mathf.RoundToInt(15f * k);
+            Vector2 hsz = Vector2.zero;
+            if (!string.IsNullOrEmpty(hint)) hsz = Style(hintSize, InkDim, TextAnchor.UpperLeft).CalcSize(new GUIContent(hint));
+
+            float px = 20f * k, py = 7f * k;
+            float inner = sz.y + (hsz.y > 0f ? 4f * k + hsz.y : 0f);
+            var plate = new Rect(left, top, Mathf.Max(sz.x, hsz.x) + px * 2f, inner + py * 2f);
 
             GUI.color = new Color(0.03f, 0.03f, 0.025f, 0.60f);
             GUI.DrawTexture(plate, Texture2D.whiteTexture);
             GUI.color = new Color(color.r, color.g, color.b, 0.85f);
-            GUI.DrawTexture(new Rect(plate.x, plate.y, 3f, plate.height), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(plate.x, plate.y, Mathf.Max(3f, 3f * k), plate.height), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            GUI.Label(new Rect(cx - sz.x * 0.5f, top, sz.x + 2f, sz.y), text, st);
+            Text(left + px, top + py, text, size, color, TextAnchor.UpperLeft);
+            if (hsz.y > 0f) Text(left + px, top + py + sz.y + 4f * k, hint, hintSize, InkDim, TextAnchor.UpperLeft);
+
+            return plate.height;
         }
 
         private void DrawSewerPrompts(SRRole me, float w, float h, float k)
         {
             if (me == null) return;
 
-            float y = h - 96f * k;
+            // 交互提示（E 存奶酪 / E 下井……）原来在屏幕底部，现在是顶部任务框下面单独的一块（见 DrawPromptPlate）。
+            float y = 0f;
 
             // 猫走到井盖上：明说「你钻不进去」，不然玩家会一直按 E 试。
             if (me.IsCat)
@@ -1301,12 +1402,12 @@ namespace StrayRat
             }
             else if (me.Caught)
             {
-                keys = "WASD drift  ·  E levers  ·  R sniff  ·  Q mark cheese  ·  T talk";
+                keys = "WASD drift  ·  E levers  ·  R sniff  ·  left click squeak  ·  Q mark cheese  ·  T talk";
                 if (me.HasSpill) keys += "  ·  F pour spill";
             }
             else
             {
-                keys = "WASD move  ·  hold right mouse to look  ·  E collect / store / manhole  ·  R sniff  ·  shift to sprint";
+                keys = "WASD move  ·  hold right mouse to look  ·  E collect / store / manhole  ·  R sniff  ·  left click squeak  ·  shift to sprint";
                 if (me.HasSpill) keys += "  ·  F pour spill";
             }
 
@@ -1315,7 +1416,7 @@ namespace StrayRat
 
         private void DrawToasts(float k)
         {
-            // 进局后提示都在顶部任务框里出；只有还没分到角色（没有任务框）时才在屏幕中间画。
+            // 进局后提示都在顶部任务框里出；只有还没分到角色（没有任务框）时才在屏幕中间画，刚出现时闪三下。
             if (_guideDrawn) return;
             if (Time.time > _toastUntil || Toasts.Count == 0) return;
 
@@ -1323,25 +1424,167 @@ namespace StrayRat
             float y = Screen.height * 0.46f;
             for (int i = 0; i < Toasts.Count; i++)
             {
-                string msg = Toasts[i];
+                string msg = Toasts[i].Text;
+                float flash = FlashAlpha(Toasts[i].Born, _toastUntil);
 
                 // 播报经常压在亮色店面/货架上，纯文字根本读不出来。
                 // 每一条自己带一块暗底，位置跟着文字宽度走。
                 GUIStyle st = Style(size, Ink, TextAnchor.MiddleCenter);
                 Vector2 sz = st.CalcSize(new GUIContent(msg));
                 float px = 14f * k, py = 5f * k;
-                var plate = new Rect(Screen.width * 0.5f - sz.x * 0.5f - px,
-                                     y + i * 32f * k - py, sz.x + px * 2f, sz.y + py * 2f);
+                var plate = new Rect(Screen.width * 0.5f - sz.x * 0.5f - px, y - py, sz.x + px * 2f, sz.y + py * 2f);
 
-                GUI.color = new Color(0.03f, 0.03f, 0.025f, 0.70f);
+                Color dark = new Color(0.03f, 0.03f, 0.025f, 0.70f);
+                Color lit = new Color(Accent.r * 0.55f, Accent.g * 0.55f, Accent.b * 0.55f, 0.85f);
+                GUI.color = Color.Lerp(dark, lit, flash);
                 GUI.DrawTexture(plate, Texture2D.whiteTexture);
                 GUI.color = new Color(Accent.r, Accent.g, Accent.b, 0.75f);
-                GUI.DrawTexture(new Rect(plate.x, plate.y, Mathf.Max(2f, 2f * k), plate.height),
-                                Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(plate.x, plate.y, Mathf.Max(2f, 2f * k), plate.height), Texture2D.whiteTexture);
                 GUI.color = Color.white;
 
-                Text(Screen.width * 0.5f, y + i * 32f * k, msg, size, Ink);
+                Text(Screen.width * 0.5f, y, msg, size, Ink);
+                y += 34f * k;
             }
+        }
+
+        // ── 吱一声：小地图（雷达） ─────────────────────────────────────
+        // 街区的范围（和 SRBlock 的常数一致；SRBlock 在编辑器程序集里，运行时引用不到）。
+        private const float MapXMin = -26f, MapXMax = 120f, MapZMin = -40f, MapZMax = 30f;
+
+        /// <summary>
+        /// SRGame 的 ClientRpc 调过来：某只老鼠吱了一声。
+        /// 小地图上只有两样：吱的那只老鼠（所有人都看得到，显示期间实时跟着它走），和看地图的人自己。
+        /// 别的玩家（另一只老鼠、猫）不会出现在你的地图上。
+        /// </summary>
+        public void OnSqueak(ulong squeakerClientId, Vector3 squeakPosition, string squeakerLabel)
+        {
+            _squeakerId = squeakerClientId;
+            _squeakPos = squeakPosition;
+            _squeakAt = Time.time;
+            _squeakFrom = string.IsNullOrEmpty(squeakerLabel) ? "A RAT" : squeakerLabel.ToUpperInvariant();
+        }
+
+        /// <summary>每帧重建：吱的那只（实时位置）+ 自己（实时位置）。</summary>
+        private void BuildSqueakBlips(SRRole me)
+        {
+            _blips.Clear();
+
+            SRRole squeaker = null;
+            foreach (SRRole role in _roles)
+            {
+                if (role != null && role.HasRole && role.OwnerClientId == _squeakerId) { squeaker = role; break; }
+            }
+
+            if (squeaker != null) _squeakPos = squeaker.transform.position;   // 掉线了就停在最后的位置
+            bool selfIsSqueaker = me != null && me.OwnerClientId == _squeakerId;
+
+            _blips.Add(new Blip
+            {
+                Pos = _squeakPos,
+                Label = squeaker == null ? "RAT" : squeaker.Role == SRRole.RoleRatB ? "B" : "A",
+                Ghost = squeaker != null && squeaker.Caught,
+                Self = selfIsSqueaker,
+                Squeaker = true,
+            });
+
+            if (me == null || !me.HasRole || selfIsSqueaker) return;
+
+            _blips.Add(new Blip
+            {
+                Pos = me.transform.position,
+                Label = me.IsCat ? "CAT" : me.Role == SRRole.RoleRatB ? "B" : "A",
+                Ghost = me.IsGhost,
+                Self = true,
+                Cat = me.IsCat,
+            });
+        }
+
+        /// <summary>
+        /// 吱一声的小地图：沿用最早那版街区小地图（DrawRadar）的样子（放大到 1.5 倍）—— 右下角一块暗底、细琥珀边框、
+        /// 上面一行小字标题、浅色块是街区轮廓、圆点是人。只是投影范围换成了现在这条重新生成的街区。
+        /// 稳定显示 squeakMapSeconds 秒，然后灭一下、再亮一下，就消失（只闪一次）。
+        /// </summary>
+        private void DrawSqueakMap(SRRole me, float w, float h, float k)
+        {
+            float t = Time.time - _squeakAt;
+            float hold = Mathf.Max(0.2f, squeakMapSeconds);
+            const float offFor = 0.15f, onFor = 0.30f;
+            if (t < 0f || t > hold + offFor + onFor) return;
+            if (t > hold && t < hold + offFor) return;   // 闪的那一下：灭 0.15 秒
+            BuildSqueakBlips(me);
+
+            // 原来的位置：右下角；尺寸是原来（220k 宽）的 1.5 倍；高度按现在街区的长宽比算。
+            float x = w * 0.042f;
+            float rw = 330f * k;
+            float rh = rw * (MapZMax - MapZMin) / (MapXMax - MapXMin);
+            var rect = new Rect(w - x - rw, h - 144f * k - rh, rw, rh);
+
+            GUI.color = new Color(0f, 0f, 0f, 0.52f);
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+
+            GUI.color = new Color(Accent.r, Accent.g, Accent.b, 0.30f);
+            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, 1f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(rect.x, rect.yMax - 1f, rect.width, 1f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(rect.x, rect.y, 1f, rect.height), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(rect.xMax - 1f, rect.y, 1f, rect.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            Text(rect.x, rect.y - 28f * k, "SQUEAK  ·  " + _squeakFrom, Mathf.RoundToInt(22f * k), InkDim, TextAnchor.UpperLeft);
+
+            // 街区轮廓（浅色块）：主街、横街、后巷、庭院。
+            Color block = new Color(Accent.r, Accent.g, Accent.b, 0.13f);
+            MapRect(rect, MapXMin, MapXMax, -6.6f, 6.6f, block);
+            MapRect(rect, 42.5f, 59.5f, MapZMin, MapZMax, block);
+            MapRect(rect, MapXMin, MapXMax, -27f, -16.2f, block);
+            MapRect(rect, 27.5f, 34.5f, -16.2f, -6.6f, block);
+
+            foreach (Blip b in _blips)
+            {
+                Color c = b.Cat ? new Color(0.9f, 0.45f, 0.35f, 1f)
+                        : b.Self ? Color.white
+                        : b.Ghost ? new Color(0.72f, 0.84f, 1f, 0.75f)
+                        : new Color(0.55f, 0.85f, 0.55f, 0.95f);
+                float size = (b.Self ? 8f : 7f) * 1.5f;
+                Vector2 p = MapPoint(rect, b.Pos);
+
+                // 吱的那只：外面一圈往外扩的细框，看得出「声音从这儿来」。
+                if (b.Squeaker)
+                {
+                    float ring = Mathf.Repeat(t * 1.4f, 1f);
+                    float rr = size * 0.5f + ring * 18f * k;
+                    Outline(new Rect(p.x - rr, p.y - rr, rr * 2f, rr * 2f), new Color(c.r, c.g, c.b, 1f - ring), 1.5f);
+                }
+
+                GUI.color = c;
+                GUI.DrawTexture(new Rect(p.x - size * 0.5f, p.y - size * 0.5f, size, size), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+            }
+        }
+
+        private static Vector2 MapPoint(Rect map, Vector3 world)
+        {
+            float u = Mathf.Clamp01(Mathf.InverseLerp(MapXMin, MapXMax, world.x));
+            float v = Mathf.Clamp01(Mathf.InverseLerp(MapZMax, MapZMin, world.z));
+            return new Vector2(map.x + u * map.width, map.y + v * map.height);
+        }
+
+        private static void MapRect(Rect map, float x0, float x1, float z0, float z1, Color color)
+        {
+            Vector2 a = MapPoint(map, new Vector3(x0, 0f, z1));
+            Vector2 b = MapPoint(map, new Vector3(x1, 0f, z0));
+            GUI.color = color;
+            GUI.DrawTexture(new Rect(a.x, a.y, b.x - a.x, b.y - a.y), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+        }
+
+        private static void Outline(Rect r, Color color, float thick)
+        {
+            GUI.color = color;
+            GUI.DrawTexture(new Rect(r.x, r.y, r.width, thick), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.x, r.yMax - thick, r.width, thick), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.x, r.y, thick, r.height), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.xMax - thick, r.y, thick, r.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
         }
 
         private void DrawRoundEnd(SRGame game, float k)

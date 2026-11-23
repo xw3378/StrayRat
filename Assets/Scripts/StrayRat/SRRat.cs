@@ -1,4 +1,4 @@
-// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 同时排出两条气味线（黄色→最近奶酪，奶酪在店里时绕进店门；深棕橙→最近井盖/下水道）；跑动时上报脚步声。
+// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 排出一条黄色气味线（地面上→最近奶酪，奶酪在店里时绕进店门；下水道里→奶酪窝）；左键吱一声（所有人屏幕上弹出小地图：吱的那只老鼠的实时位置 + 看图的人自己）；跑动时上报脚步声。
 //       死了变成鬼魂后：收不了奶酪，但仍然能 R 嗅、能 Q 报点、能聊天，猫也抓不到它。
 // @calls SRRole SRMover SRGame SRCheese SRCat SRHud SRManhole SRSewerAtmosphere SRSpill SRStore SRStorePuzzle
 // @tune PickupRange:float:0.5-4:收奶酪判定距离（米）
@@ -8,6 +8,7 @@
 // @tune SmellCooldown:float:2-20:嗅觉冷却（秒）
 // @tune SmellSeconds:float:0.5-3:气味线显示时间（秒）
 // @tune TrailScreenHeight:float:0.05-0.5:气味线起点在屏幕上的高度（0 底 1 顶），起点贴地在脚前
+// @tune SqueakCooldown:float:1-20:吱一声（左键雷达）的冷却（秒）
 
 using MPBlocks.Gameplay;
 using System.Collections.Generic;
@@ -52,8 +53,8 @@ namespace StrayRat
         [Tooltip("气味线起点在屏幕上的高度（0 = 最底，1 = 最顶）。起点贴地，在脚前。")]
         [SerializeField] private float trailScreenHeight = 0.2f;
 
-        [Tooltip("通往下水道（最近井盖）的气味线颜色：深棕橙。")]
-        [SerializeField] private Color sewerScentColor = new Color(0.55f, 0.28f, 0.08f, 0.95f);
+        [Tooltip("吱一声（左键）的冷却（秒）。每吱一次，所有人的屏幕上都会弹出老鼠位置的小地图。")]
+        [SerializeField] private float squeakCooldown = 5f;
 
         private SRRole _role;
 
@@ -62,13 +63,14 @@ namespace StrayRat
         private float _readyAtSmell;
 
         private LineRenderer _scent;
-        private LineRenderer _sewerScent;
+        private float _readyAtSqueak;
         private SRMover _mover;
         private float _scentStart;
         private float _scentEnd;
 
         public float SmellCooldownRemaining => Mathf.Max(0f, _readyAtSmell - Time.time);
         public float SmellCooldownSeconds => smellCooldown;
+        public float SqueakCooldownRemaining => Mathf.Max(0f, _readyAtSqueak - Time.time);
         public float PickupRange => pickupRange;
 
         private void Awake()
@@ -84,9 +86,7 @@ namespace StrayRat
         public override void OnNetworkDespawn()
         {
             if (_scent != null) Destroy(_scent.gameObject);
-            if (_sewerScent != null) Destroy(_sewerScent.gameObject);
             _scent = null;
-            _sewerScent = null;
         }
 
         private void Update()
@@ -96,6 +96,7 @@ namespace StrayRat
 
             if (Input.GetKeyDown(KeyCode.E)) TryContext();
             if (Input.GetKeyDown(KeyCode.R)) TrySmell();
+            if (Input.GetMouseButtonDown(0)) TrySqueak();
 
             // F：倒绿黏液。手里有才发请求；活着、当鬼魂都能倒。
             if (Input.GetKeyDown(KeyCode.F) && _role.HasSpill) RequestPourSpillServerRpc();
@@ -371,32 +372,65 @@ namespace StrayRat
             if (spill != null) spill.ServerPour(_role);
         }
 
+        // ── 左键：吱一声 = 雷达 ─────────────────────────────────────────
+        // 吱声本身是一次 Event：本机申请 → 服务器校验冷却 → 广播给所有人（猫也听得到、也看得到地图）。
+        // 所以它是一把双刃剑：队友知道你在哪，猫也知道。
+        private void TrySqueak()
+        {
+            if (Time.time < _readyAtSqueak) return;
+
+            SRHud hud = SRHud.Instance;
+            if (hud != null && hud.ChatOpen) return;   // 正在打字时点一下不算吱
+
+            SRGame game = SRGame.Instance;
+            if (game == null || !game.IsSpawned || game.Ended) return;
+
+            _readyAtSqueak = Time.time + squeakCooldown;
+            game.RequestSqueak();
+        }
+
+        public float SqueakCooldownSeconds => squeakCooldown;
+
         // ── R：气味线，只在自己屏幕上 ───────────────────────────────────
-        // 一次 R 同时排出两条：黄色指向最近的奶酪，深棕橙色指向最近的井盖（下水道入口）。
-        // 已经在下水道里时不再给井盖那条 —— 你已经到了。
+        // 地面上：黄色指向最近的奶酪；下水道里：黄色指向奶酪窝（把奶酪放进去的地方）。
+        // 原来那条通往井盖的深棕色线已经去掉 —— 井盖上冒着白汽，用不着再闻。
         private void TrySmell()
         {
             if (Time.time < _readyAtSmell) return;
-
-            SRCheese cheese = FindNearestCheese(out _);
-            SRManhole manhole = FindSewerEntrance();
-            if (cheese == null && manhole == null) return;
+            if (!ScentTarget(out _)) return;
 
             _readyAtSmell = Time.time + smellCooldown;
             _scentStart = Time.time;
             _scentEnd = Time.time + smellSeconds;
 
             if (_scent == null) _scent = MakeTrail("ScentTrail");
-            if (_sewerScent == null) _sewerScent = MakeTrail("SewerScentTrail");
-
-            _scent.gameObject.SetActive(cheese != null);
-            _sewerScent.gameObject.SetActive(manhole != null);
+            _scent.gameObject.SetActive(true);
         }
 
-        private SRManhole FindSewerEntrance()
+        /// <summary>这一刻气味线该指向哪：下水道里 → 窝；地面上 → 最近的奶酪。</summary>
+        private bool ScentTarget(out Vector3 target)
         {
-            if (SRSewerAtmosphere.LocalInside) return null;
-            return SRManhole.NearestTo(transform.position, false);
+            if (SRSewerAtmosphere.LocalInside)
+            {
+                SRCheeseStash stash = SRCheeseStash.Active;
+                if (stash != null)
+                {
+                    target = stash.transform.position + Vector3.up * 0.12f;
+                    return true;
+                }
+            }
+            else
+            {
+                SRCheese cheese = FindNearestCheese(out _);
+                if (cheese != null)
+                {
+                    target = cheese.transform.position + Vector3.up * 0.12f;
+                    return true;
+                }
+            }
+
+            target = Vector3.zero;
+            return false;
         }
 
         private static LineRenderer MakeTrail(string name)
@@ -417,38 +451,18 @@ namespace StrayRat
 
         private void UpdateScent()
         {
-            bool cheeseOn = _scent != null && _scent.gameObject.activeSelf;
-            bool sewerOn = _sewerScent != null && _sewerScent.gameObject.activeSelf;
-            if (!cheeseOn && !sewerOn) return;
+            if (_scent == null || !_scent.gameObject.activeSelf) return;
 
             float life = Mathf.InverseLerp(_scentStart, _scentEnd, Time.time);
             if (life >= 1f)
             {
-                if (_scent != null) _scent.gameObject.SetActive(false);
-                if (_sewerScent != null) _sewerScent.gameObject.SetActive(false);
+                _scent.gameObject.SetActive(false);
                 return;
             }
 
-            if (cheeseOn)
-            {
-                SRCheese cheese = FindNearestCheese(out _);
-                Vector3? to = cheese != null ? cheese.transform.position + Vector3.up * 0.12f : (Vector3?)null;
-                DrawTrail(_scent, to, scentColor, life, 0f);
-            }
-
-            if (sewerOn)
-            {
-                SRManhole manhole = FindSewerEntrance();
-                if (manhole == null)
-                {
-                    // 刚钻进下水道：这条线没意义了，直接收掉。
-                    _sewerScent.gameObject.SetActive(false);
-                }
-                else
-                {
-                    DrawTrail(_sewerScent, manhole.transform.position + Vector3.up * 0.08f, sewerScentColor, life, 1.7f);
-                }
-            }
+            // 每帧重新找目标：刚钻进下水道 / 刚爬上来时，线跟着换到窝 / 奶酪。
+            Vector3? to = ScentTarget(out Vector3 target) ? target : (Vector3?)null;
+            DrawTrail(_scent, to, scentColor, life, 0f);
         }
 
         /// <summary>

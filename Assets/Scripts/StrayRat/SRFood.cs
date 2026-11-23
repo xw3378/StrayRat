@@ -1,4 +1,4 @@
-// @role 商店里的食物：老鼠按 E 偷吃，回一段耐力；吃完过一会儿原地重新上货。
+// @role 商店里（以及两道双拉杆门后面）的食物：老鼠按 E 偷吃，回一段耐力；吃完过一会儿原地重新上货。
 // @calls SRRole SRRat SRGame SRHud SRBuild(编辑器摆点)
 
 using System.Collections;
@@ -22,10 +22,12 @@ namespace StrayRat
     {
         public const int KindProduce = 1;
         public const int KindMeat = 2;
+        /// <summary>双拉杆门后面（储物间 / 老鼠洞闸门）的那份零食。模型和超市里的果菜一样，只是播报不同。</summary>
+        public const int KindSnack = 3;
 
         private static readonly List<SRFood> All = new List<SRFood>();
 
-        [Tooltip("1 = 蔬果，2 = 生肉。只影响播报文案。")]
+        [Tooltip("1 = 蔬果，2 = 生肉，3 = 门后的零食。只影响播报文案。")]
         [SerializeField] private int kind = KindProduce;
 
         [Tooltip("老鼠站在多近能下口（米）。")]

@@ -1,9 +1,10 @@
-// @role 回合的权威：分角色、记奶酪、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、判定胜负并自动重开。
+// @role 回合的权威：分角色、记奶酪（每回合摆好、每秒对账，保证场上奶酪数和计数一致）、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、老鼠吱一声的雷达广播、判定胜负并自动重开。
 // @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill SRStore SRStorePuzzle
 // @tune RespawnGhosts:bool::鬼魂会不会重生（默认 false：被抓后一直是鬼魂直到回合结束）
 // @tune GhostSeconds:float:3-40:只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒）
 // @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
 // @tune HostPlaysCat:bool::房主是否当猫（默认 false，房主是 Rat A，方便单人先跑通）
+// @tune GateCheeseChance:float:0-1:联机每回合第三块奶酪放进某道双拉杆门后（储物间 / 老鼠洞闸门）的概率，否则放在后巷的空地上
 
 using System.Collections;
 using System.Collections.Generic;
@@ -49,6 +50,13 @@ namespace StrayRat
 
         [Tooltip("收奶酪时播放的音效。可留空。")]
         [SerializeField] private AudioClip cheeseClip;
+
+        [Tooltip("联机每回合第三块奶酪放进某道双拉杆门后面的概率（0..1）。没抽中就放在后巷东段的空地上。")]
+        [Range(0f, 1f)]
+        [SerializeField] private float gateCheeseChance = 0.5f;
+
+        [Tooltip("双拉杆门后面能放奶酪的点（SRBuild 摆好：储物间里、老鼠洞闸门后）。")]
+        [SerializeField] private Vector3[] gateCheeseSpots = new Vector3[0];
 
         [Header("Vault levers")]
         [Tooltip("两根拉杆。位置随模式变：单人 / 只有一只老鼠 = 门前两侧；联机且两只老鼠 = 储物间前面的两个墙角。")]
@@ -129,6 +137,13 @@ namespace StrayRat
         /// <summary>SRCheese.levelMask 的这一位 = 联机那一局用的奶酪。</summary>
         public const int MultiplayerCheeseBit = 1 << 6;
         private int _activeCheeseMask = MultiplayerCheeseBit;
+
+        // 这一回合上场的奶酪（服务器）。对账只看它们 —— 其余的奶酪被标成 Stored 藏起来了，不能算进去。
+        private readonly List<SRCheese> _activeCheeses = new List<SRCheese>();
+        private float _auditAt;
+        private readonly Dictionary<ulong, float> _squeakReady = new Dictionary<ulong, float>();
+        private static AudioClip _squeakClip;
+        private static bool _squeakClipLoaded;
 
         private readonly NetworkVariable<int> _scoreA = new NetworkVariable<int>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -579,6 +594,7 @@ namespace StrayRat
 
             int total = 0;
             var active = new List<SRCheese>();
+            _activeCheeses.Clear();
             foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
             {
                 if (cheese == null) continue;
@@ -594,8 +610,19 @@ namespace StrayRat
                 }
             }
 
+            // 场景里的顺序不固定：按名字排好，后面「哪块进店、哪块进门后」才每次都一样。
+            active.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+            _activeCheeses.AddRange(active);
+
             // 换关 / 重开：重新抽 3 间开门的店，两块奶酪搬进奶酪店（黏液瓶由下面的 SRSpill 放进黏液店）。
-            ServerRollStores(mask, active);
+            ServerRollStores(mask, new List<SRCheese>(active));
+
+            // 联机：第三块奶酪随机放 —— 一半概率藏进某道双拉杆门后面（储物间 / 老鼠洞闸门，那里另外总有一份零食），
+            // 否则摆在后巷东段的空地上。
+            if (mask == MultiplayerCheeseBit) ServerPlaceGateCheese(active);
+
+            if (mask == MultiplayerCheeseBit && total != 3)
+                Debug.LogWarning("[SR] 联机这一回合上场的奶酪是 " + total + " 块（应为 3）：检查场景里 levelMask 含联机位的奶酪。");
 
             _totalCheese.Value = total;
             _cheeseLeft.Value = total;
@@ -604,6 +631,184 @@ namespace StrayRat
 
             // 换关 / 重开：绿黏液瓶子也跟着放回这一关的藏点。
             if (_spill != null) _spill.ServerResetForMask(mask);
+        }
+
+        /// <summary>联机：还在原位、没被挪进店里的那块奶酪（通常是储物间里的 Cheese_3），按概率换个地方。</summary>
+        private void ServerPlaceGateCheese(List<SRCheese> active)
+        {
+            SRCheese loose = null;
+            foreach (SRCheese c in active)
+            {
+                if (c == null || SRStore.Containing(c.transform.position) != null) continue;
+                loose = c;
+            }
+            if (loose == null) return;
+
+            bool toGate = gateCheeseSpots != null && gateCheeseSpots.Length > 0 && _storeRng.NextDouble() < gateCheeseChance;
+            if (toGate)
+            {
+                int i = _storeRng.Next(gateCheeseSpots.Length);
+                loose.ServerPlace(gateCheeseSpots[i]);
+                Debug.Log("[SR] " + loose.name + " 藏在双拉杆门后 #" + i + " " + gateCheeseSpots[i].ToString("F2"));
+                return;
+            }
+
+            // 没抽中：放到别的奶酪的原位里、不在店里也不在门后的那个点（后巷东段 Cheese_2 的原位）。
+            // 从后往前找：Cheese_2（后巷东段）排在 Cheese_1（主街）后面，优先用后巷那个点。
+            for (int k = active.Count - 1; k >= 0; k--)
+            {
+                SRCheese c = active[k];
+                if (c == null || c == loose) continue;
+                Vector3 home = c.Home;
+                if (SRStore.Containing(home) != null || NearGateSpot(home)) continue;
+                loose.ServerPlace(home);
+                Debug.Log("[SR] " + loose.name + " 摆在空地上 " + home.ToString("F2"));
+                return;
+            }
+        }
+
+        private bool NearGateSpot(Vector3 p)
+        {
+            if (gateCheeseSpots == null) return false;
+            foreach (Vector3 g in gateCheeseSpots)
+            {
+                if ((g - p).sqrMagnitude < 9f) return true;
+            }
+            // 储物间里（场景原位就在门后）
+            return Mathf.Abs(p.x - 31f) < 2.6f && p.z < -21.8f && p.z > -26.8f;
+        }
+
+        // ── 对账：保证场上真的有「总数 - 已存」块奶酪 ───────────────────
+        /// <summary>
+        /// 服务器每秒跑一次。计数器（剩几块）和奶酪本身的三态是两份数据，任何一处漏写（掉线、被喷、换关时序）
+        /// 都会让 HUD 写着 2/3、场上却一块也找不到。这里以奶酪本身为准，把计数、窝里的堆头一起改对：
+        /// - 「被叼着」但没有任何一只老鼠嘴里是它 → 掉回地上（原地）；
+        /// - 在地上但掉出了世界（y 太低 / 坐标坏了） → 回原位；
+        /// - 剩余 = 上场总数 - 已存进窝里的；全部存完而回合还没结束 → 老鼠赢。
+        /// </summary>
+        private void ServerAuditCheese()
+        {
+            if (!IsServer || !IsSpawned || _ended.Value || _activeCheeses.Count == 0) return;
+
+            var carried = new HashSet<SRCheese>();
+            foreach (SRRole role in FindObjectsOfType<SRRole>())
+            {
+                if (role != null && role.ServerCarried != null) carried.Add(role.ServerCarried);
+            }
+
+            int stored = 0;
+            foreach (SRCheese cheese in _activeCheeses)
+            {
+                if (cheese == null) continue;
+
+                switch (cheese.State)
+                {
+                    case SRCheese.StateStored:
+                        stored++;
+                        break;
+                    case SRCheese.StateCarried:
+                        if (!carried.Contains(cheese))
+                        {
+                            Debug.LogWarning("[SR] 对账：" + cheese.name + " 标着「被叼着」但没人叼 → 掉回地上");
+                            cheese.SetServerDropped(cheese.transform.position);
+                        }
+                        break;
+                    default:
+                        Vector3 p = cheese.transform.position;
+                        bool broken = float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z) || p.y < -8f ||
+                                      (!_singlePlayer && (p.x < -30f || p.x > 124f || p.z < -44f || p.z > 34f));
+                        if (broken)
+                        {
+                            Debug.LogWarning("[SR] 对账：" + cheese.name + " 掉出了世界 " + p + " → 回原位");
+                            cheese.ServerReturnHome();
+                        }
+                        break;
+                }
+            }
+
+            int total = _activeCheeses.Count;
+            int left = Mathf.Max(0, total - stored);
+            if (_totalCheese.Value != total) _totalCheese.Value = total;
+            if (_cheeseLeft.Value != left)
+            {
+                Debug.LogWarning("[SR] 对账：剩余计数 " + _cheeseLeft.Value + " → " + left);
+                _cheeseLeft.Value = left;
+            }
+
+            if (_singlePlayer) return;
+
+            SRCheeseStash stash = SRCheeseStash.Active;
+            if (stash != null && stash.Stored != stored) stash.ServerSetCount(stored);
+
+            if (left == 0) ServerEnd(WinnerRats);
+        }
+
+        private void Update()
+        {
+            if (!IsServer || !IsSpawned) return;
+            if (Time.time < _auditAt) return;
+            _auditAt = Time.time + 1f;
+            ServerAuditCheese();
+        }
+
+        // ── 吱一声（左键）：雷达 ───────────────────────────────────────
+        /// <summary>客户端：本机老鼠吱一声。服务器校验是不是老鼠、冷却到没到，再广播给所有人。</summary>
+        public void RequestSqueak()
+        {
+            if (!IsSpawned) return;
+            if (IsServer) ServerSqueak(NetworkManager.LocalClientId);
+            else RequestSqueakServerRpc();
+        }
+
+        [ServerRpc(RequireOwnership = false)]
+        private void RequestSqueakServerRpc(ServerRpcParams rpcParams = default)
+        {
+            ServerSqueak(rpcParams.Receive.SenderClientId);
+        }
+
+        private void ServerSqueak(ulong senderId)
+        {
+            if (!IsServer || _ended.Value) return;
+
+            SRRole sender = RoleObjectOf(senderId);
+            if (sender == null || !sender.IsRat) return;
+
+            // 服务器自己也卡一道冷却（比客户端的短一点，网络抖动时不至于误拒）：改客户端也刷不了屏。
+            if (_squeakReady.TryGetValue(senderId, out float ready) && Time.time < ready) return;
+            _squeakReady[senderId] = Time.time + 1.5f;
+
+            SqueakClientRpc(senderId, sender.transform.position, sender.RoleLabel);
+        }
+
+        [ClientRpc]
+        private void SqueakClientRpc(ulong ratClientId, Vector3 position, string label)
+        {
+            if (!_squeakClipLoaded)
+            {
+                _squeakClipLoaded = true;
+                _squeakClip = Resources.Load<AudioClip>("StrayRat/RatSqueak");
+                if (_squeakClip == null) Debug.LogWarning("[SR] 找不到 Resources/StrayRat/RatSqueak");
+            }
+
+            if (_squeakClip != null)
+            {
+                // 半 3D：离得近听得出方向，离得远也一定听得见（小地图本来就告诉了所有人）。
+                var go = new GameObject("RatSqueak");
+                go.transform.position = position + Vector3.up * 0.15f;
+                var src = go.AddComponent<AudioSource>();
+                src.clip = _squeakClip;
+                src.spatialBlend = 0.55f;
+                src.rolloffMode = AudioRolloffMode.Linear;
+                src.minDistance = 3f;
+                src.maxDistance = 60f;
+                src.volume = 1f;
+                src.pitch = Random.Range(0.94f, 1.08f);
+                src.Play();
+                Destroy(go, _squeakClip.length / Mathf.Max(0.5f, src.pitch) + 0.1f);
+            }
+
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.OnSqueak(ratClientId, position, label);
         }
 
         // ── 店门 ───────────────────────────────────────────────────────
@@ -850,9 +1055,9 @@ namespace StrayRat
             SRHud hud = SRHud.Instance;
             if (hud == null) return;
 
-            hud.Toast(kind == SRFood.KindMeat
-                ? who.ToUpperInvariant() + " ATE FROM THE BUTCHER"
-                : who.ToUpperInvariant() + " ATE FROM THE MARKET");
+            hud.Toast(kind == SRFood.KindMeat ? who.ToUpperInvariant() + " ATE FROM THE BUTCHER"
+                    : kind == SRFood.KindSnack ? who.ToUpperInvariant() + " FOUND A SNACK BEHIND A GATE"
+                    : who.ToUpperInvariant() + " ATE FROM THE MARKET");
         }
 
         [ClientRpc]

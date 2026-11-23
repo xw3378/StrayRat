@@ -26,12 +26,27 @@ namespace StrayRat.EditorTools
         public const float RoadHalf = 3.0f;
         public const float WalkWidth = 3.6f;
         public const float CurbHeight = 0.16f;
-        public const float NorthFront = RoadHalf + WalkWidth;    // 9.0
+        public const float NorthFront = RoadHalf + WalkWidth;    // 6.6
         public const float SouthFront = -NorthFront;
         public const float AlleyNear = -19f;
         public const float AlleyFar = -27f;
         public const float AlleyFloorY = 0.05f;    // 后巷 + 庭院石板的高度
         public const float AlleyWalkWidth = 1.2f;  // 后巷两侧人行道的宽度（和主街一样高 CurbHeight）
+
+        /// <summary>
+        /// 后巷石板往北多铺到哪。南排 A 的楼从 z -6.6 起、深 10..13.2 米，所以后墙落在 z -16.6..-19.8 ——
+        /// 好几栋的后墙（连同贴着它铺的 1.2 米人行道）比 AlleyNear（-19）更靠北，
+        /// 人行道和石板之间就露出一条缝，看到的是下面那层兜底地面。
+        /// 石板一直铺到 -16.2（比最浅的后墙再往楼里伸 0.4 米），压在楼底下的那一截看不见，缝就没了。
+        /// </summary>
+        public const float AlleyFloorNorth = SouthFront - 9.6f;   // -16.2
+
+        /// <summary>
+        /// 北排楼背后也铺一条后巷石板：北排楼从 z +6.6 起、深 9（超市 / 肉店）..13.2 米，后墙在 z +15.6..+19.8。
+        /// 石板从 +15.2 铺起（压在楼底下的那一截看不见），往北铺到 +27 —— 和南边后巷差不多宽。
+        /// </summary>
+        public const float NorthAlleyNear = NorthFront + 8.6f;    // 15.2
+        public const float NorthAlleyFar = 27f;
         public const float XMin = -26f;
         public const float XMax = 120f;
         public const float CrossX0 = 46f;
@@ -611,6 +626,19 @@ namespace StrayRat.EditorTools
                      new Vector3(XMax, 0.05f, AlleyNear), new Vector3(XMin, 0.05f, AlleyNear), 3f, Vector3.up);
             kit.Quad(new Vector3(Court.x, 0.05f, AlleyNear), new Vector3(Court.y, 0.05f, AlleyNear),
                      new Vector3(Court.y, 0.05f, SouthFront), new Vector3(Court.x, 0.05f, SouthFront), 3f, Vector3.up);
+            // 北排楼背后的后巷石板（横街两边各一段，横街本身是沥青 + 人行道，让开）。
+            kit.Quad(new Vector3(XMin, 0.05f, NorthAlleyNear), new Vector3(CrossX0 - CrossWalkWidth, 0.05f, NorthAlleyNear),
+                     new Vector3(CrossX0 - CrossWalkWidth, 0.05f, NorthAlleyFar), new Vector3(XMin, 0.05f, NorthAlleyFar), 3f, Vector3.up);
+            kit.Quad(new Vector3(CrossX1 + CrossWalkWidth, 0.05f, NorthAlleyNear), new Vector3(XMax, 0.05f, NorthAlleyNear),
+                     new Vector3(XMax, 0.05f, NorthAlleyFar), new Vector3(CrossX1 + CrossWalkWidth, 0.05f, NorthAlleyFar), 3f, Vector3.up);
+
+            // 后巷北边加宽到 AlleyFloorNorth：只铺有楼的那几段（庭院自己有地面、横街是沥青），
+            // 不和别的地面重叠，就不会 z-fighting。
+            foreach (Vector2 strip in AlleyWidenStrips())
+            {
+                kit.Quad(new Vector3(strip.x, 0.05f, AlleyNear), new Vector3(strip.y, 0.05f, AlleyNear),
+                         new Vector3(strip.y, 0.05f, AlleyFloorNorth), new Vector3(strip.x, 0.05f, AlleyFloorNorth), 3f, Vector3.up);
+            }
 
             var go = new GameObject("Street");
             go.transform.SetParent(parent, false);
@@ -631,6 +659,18 @@ namespace StrayRat.EditorTools
             // 否则庭院里老鼠浮在石板上 11 公分、后巷里又陷进石板 5 公分。
             AddSlab(col.transform, Court.x, Court.y, AlleyNear, SouthFront, AlleyFloorY);
             AddSlab(col.transform, XMin, XMax, AlleyFar, AlleyNear, AlleyFloorY);
+            foreach (Vector2 strip in AlleyWidenStrips())
+                AddSlab(col.transform, strip.x, strip.y, AlleyNear, AlleyFloorNorth, AlleyFloorY);
+            AddSlab(col.transform, XMin, CrossX0 - CrossWalkWidth, NorthAlleyNear, NorthAlleyFar, AlleyFloorY);
+            AddSlab(col.transform, CrossX1 + CrossWalkWidth, XMax, NorthAlleyNear, NorthAlleyFar, AlleyFloorY);
+        }
+
+        /// <summary>后巷往北加宽的那几段 x 区间：南排 A 的三段楼（庭院、横街两侧让开）。</summary>
+        private static IEnumerable<Vector2> AlleyWidenStrips()
+        {
+            yield return new Vector2(XMin, Court.x);
+            yield return new Vector2(Court.y, CrossX0 - CrossWalkWidth);
+            yield return new Vector2(CrossX1 + CrossWalkWidth, XMax);
         }
 
         /// <summary>人行道板：顶面石板、侧面花岗岩（正对马路那面就是路缘石）。</summary>

@@ -117,6 +117,9 @@ namespace StrayRat.EditorTools
         private static readonly Vector2 SewerHoleA = new Vector2(16f, 1.8f);
         private static readonly Vector2 SewerHoleB = new Vector2(66f, -1.8f);
 
+        // 两道「要两根拉杆才开」的门后面（储物间 / 老鼠洞闸门）能放奶酪的点（BuildGateFood 算出来，WireGame 写进 SRGame）。
+        private static Vector3[] _gateCheeseSpots = new Vector3[0];
+
         // 拉杆的两套摆法（BuildVault 算出来，WireGame 写进 SRGame）。
         private static Vector3 _leverSoloA, _leverSoloB, _leverCoopA, _leverCoopB;
 
@@ -167,6 +170,7 @@ namespace StrayRat.EditorTools
             BuildSewer(sewerWallMat, sewerFloorMat, sewerMetalMat, sewerWaterMat, cheeseMat);
             GameObject doorObj = BuildVault(wallMat, panelMat, leverMat, out Interactable leverA, out Interactable leverB);
             GameObject gateObj = BuildMouseHole(wallMat, panelMat, leverMat, out Interactable leverC, out Interactable leverD);
+            BuildGateFood();
             BuildFridge();
             BuildCheeses(cheeseMat, cheeseSpillMat);
             BuildSpawnPoints();
@@ -726,6 +730,28 @@ namespace StrayRat.EditorTools
             AddBoundary(root.transform, new Vector3(SRBlock.XMax + 0.6f, 4f, cz), new Vector3(0.6f, 8f, dz + 8f), "Bound_E");
             AddBoundary(root.transform, new Vector3((SRBlock.XMin + SRBlock.XMax) * 0.5f, 4f, SRBlock.CrossZNorth + 0.6f), new Vector3(SRBlock.XMax - SRBlock.XMin + 4f, 8f, 0.6f), "Bound_N");
             AddBoundary(root.transform, new Vector3((SRBlock.XMin + SRBlock.XMax) * 0.5f, 4f, SRBlock.CrossZSouth - 0.6f), new Vector3(SRBlock.XMax - SRBlock.XMin + 4f, 8f, 0.6f), "Bound_S");
+
+            // 横街两边的空气墙：横街一路通到 z +30 / -40，可是两侧的楼只有十来米深 ——
+            // 走到楼背后就是街区外面那片空地（没有楼、没有路面）。沿横街人行道外沿各立一道墙：
+            //   北段：主街北侧立面（z +6.6）到北头（z +30）；
+            //   南段：后巷南边（z -27）到南头（z -40）。主街到后巷那一段（z -6.6 .. -27）两边是楼 + 后巷入口，不能挡。
+            float xw = SRBlock.CrossX0 - SRBlock.CrossWalkWidth - 0.3f;
+            float xe = SRBlock.CrossX1 + SRBlock.CrossWalkWidth + 0.3f;
+            float n0 = SRBlock.NorthFront, n1 = SRBlock.CrossZNorth;
+            float s0 = SRBlock.CrossZSouth, s1 = SRBlock.AlleyFar;
+            AddBoundary(root.transform, new Vector3(xw, 4f, (n0 + n1) * 0.5f), new Vector3(0.6f, 8f, n1 - n0), "Bound_CrossNW");
+            AddBoundary(root.transform, new Vector3(xe, 4f, (n0 + n1) * 0.5f), new Vector3(0.6f, 8f, n1 - n0), "Bound_CrossNE");
+            AddBoundary(root.transform, new Vector3(xw, 4f, (s0 + s1) * 0.5f), new Vector3(0.6f, 8f, s1 - s0), "Bound_CrossSW");
+            AddBoundary(root.transform, new Vector3(xe, 4f, (s0 + s1) * 0.5f), new Vector3(0.6f, 8f, s1 - s0), "Bound_CrossSE");
+
+            // 楼背后的兜底：北排楼背后那条后巷石板的北沿（z +27），南排 B 最深到 z ≈ -39.2。
+            // 万一哪里还有缝能挤到楼后面去，这两道墙把石板外面的空地封住（横街本身让开）。
+            float backN = SRBlock.NorthAlleyFar + 0.3f;
+            float backS = SRBlock.AlleyFar - 12.6f;
+            AddBoundary(root.transform, new Vector3((SRBlock.XMin + xw) * 0.5f, 4f, backN), new Vector3(xw - SRBlock.XMin, 8f, 0.6f), "Bound_BackNW");
+            AddBoundary(root.transform, new Vector3((xe + SRBlock.XMax) * 0.5f, 4f, backN), new Vector3(SRBlock.XMax - xe, 8f, 0.6f), "Bound_BackNE");
+            AddBoundary(root.transform, new Vector3((SRBlock.XMin + xw) * 0.5f, 4f, backS), new Vector3(xw - SRBlock.XMin, 8f, 0.6f), "Bound_BackSW");
+            AddBoundary(root.transform, new Vector3((xe + SRBlock.XMax) * 0.5f, 4f, backS), new Vector3(SRBlock.XMax - xe, 8f, 0.6f), "Bound_BackSE");
         }
 
         private static void AddBoundary(Transform parent, Vector3 pos, Vector3 size, string name)
@@ -2093,6 +2119,54 @@ namespace StrayRat.EditorTools
             Debug.Log("[SR] 商店食物 " + index + " 份");
         }
 
+        /// <summary>
+        /// 两道双拉杆门后面各摆一份补耐力的食物（和超市里同一种）：储物间（棚子）里、老鼠洞闸门后的凹槽里。
+        /// 同时记下两处「也许会放奶酪」的点 —— 每回合由 SRGame 随机决定第三块奶酪放不放进其中一道门后。
+        /// 必须在 BuildVault / BuildMouseHole 之后调用：落地射线要打到它们的地面。
+        /// </summary>
+        private static void BuildGateFood()
+        {
+            var root = new GameObject("GateFood");
+            Material produceMat = MakeMat("FoodProduce", new Color(0.52f, 0.70f, 0.28f), null);
+            Emissive(produceMat, new Color(0.06f, 0.10f, 0.03f));
+            SRBlock.MatSet set = SRBlock.LastMat;
+
+            // 储物间中心 (31, -24.3)，内净 4.6 × 4.6；老鼠洞凹槽 x 107..109、z -27..-25.5（洞口在 z -27 的墙上）。
+            Vector3[] food =
+            {
+                new Vector3(29.6f, 0f, -25.4f),     // 储物间左后角
+                new Vector3(107.3f, 0f, -26.0f),    // 老鼠洞凹槽左侧（离洞口 0.9 米，不会误钻进洞）
+            };
+            Vector3[] cheese =
+            {
+                new Vector3(31.6f, 0f, -24.0f),     // 储物间中间偏右
+                new Vector3(108.7f, 0f, -26.0f),    // 老鼠洞凹槽右侧
+            };
+
+            for (int i = 0; i < food.Length; i++)
+            {
+                var go = new GameObject("GateFood_" + i);
+                go.transform.SetParent(root.transform, false);
+                go.transform.position = SnapToSurface(food[i], 0.002f);
+                go.AddComponent<NetworkObject>();
+
+                var comp = go.AddComponent<SRFood>();
+                SetInt(comp, "kind", SRFood.KindSnack);
+
+                GameObject visual = BuildProduceVisual(produceMat, set, i * 3 + 1);
+                visual.name = "Visual";
+                visual.transform.SetParent(go.transform, false);
+                visual.transform.localPosition = Vector3.zero;
+                visual.transform.localRotation = Quaternion.Euler(0f, i * 71f, 0f);
+                SetRef(comp, "visual", visual);
+            }
+
+            _gateCheeseSpots = new Vector3[cheese.Length];
+            for (int i = 0; i < cheese.Length; i++) _gateCheeseSpots[i] = SnapToSurface(cheese[i], CheeseLift);
+
+            Debug.Log("[SR] 门后食物 " + food.Length + " 份，门后奶酪候选点 " + _gateCheeseSpots.Length + " 个");
+        }
+
         private static GameObject BuildProduceVisual(Material fallback, SRBlock.MatSet set, int index)
         {
             var root = new GameObject("Produce");
@@ -2444,6 +2518,15 @@ namespace StrayRat.EditorTools
             SetVector3(sr, "leverSoloB", _leverSoloB);
             SetVector3(sr, "leverCoopA", _leverCoopA);
             SetVector3(sr, "leverCoopB", _leverCoopB);
+
+            var so = new SerializedObject(sr);
+            var spots = so.FindProperty("gateCheeseSpots");
+            if (spots != null)
+            {
+                spots.arraySize = _gateCheeseSpots.Length;
+                for (int i = 0; i < _gateCheeseSpots.Length; i++) spots.GetArrayElementAtIndex(i).vector3Value = _gateCheeseSpots[i];
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
         }
 
         /// <summary>

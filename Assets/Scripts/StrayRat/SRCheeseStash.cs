@@ -1,6 +1,7 @@
-// @role 下水道的储物窝：服务器记录这一局存进来几块奶酪，所有屏幕按数量点亮窝里的奶酪堆。
+// @role 下水道的储物窝：服务器记录这一局存进来几块奶酪，所有屏幕按数量点亮窝里的奶酪堆。窝里一开始就摆着几块装饰奶酪，一看就知道「奶酪往这儿放」。
 // @calls SRGame SRCheese
 // @tune StoreRadius:float:1-4:老鼠站在多近能把奶酪放下（米）
+// @tune StartingPile:int:0-6:窝里一开局就摆着几块奶酪（纯装饰，不计分）
 
 using Unity.Netcode;
 using UnityEngine;
@@ -24,6 +25,9 @@ namespace StrayRat
 
         [Tooltip("奶酪堆的父节点：子物体按顺序在存到第 N 块时点亮。")]
         [SerializeField] private Transform pileRoot;
+
+        [Tooltip("一开局窝里就摆着几块奶酪（纯装饰，不计分）：让第一次下来的老鼠知道奶酪往这儿放。")]
+        [SerializeField] private int startingPile = 3;
 
         [Tooltip("窝里的灯。存得越多越亮。")]
         [SerializeField] private Light glow;
@@ -71,6 +75,14 @@ namespace StrayRat
             Apply(_stored.Value);
         }
 
+        /// <summary>服务器：直接写成某个数（SRGame 每秒对账时用，保证堆头和计分一致）。</summary>
+        public void ServerSetCount(int count)
+        {
+            if (!IsServer) return;
+            _stored.Value = Mathf.Max(0, count);
+            Apply(_stored.Value);
+        }
+
         /// <summary>服务器：回合重开，窝清空。</summary>
         public void ServerReset()
         {
@@ -85,7 +97,8 @@ namespace StrayRat
         {
             for (int i = 0; i < _wedges.Length; i++)
             {
-                if (_wedges[i] != null) _wedges[i].gameObject.SetActive(i < count);
+                // 前 startingPile 块一直亮着（装饰），存进来的奶酪接着往后点亮。
+                if (_wedges[i] != null) _wedges[i].gameObject.SetActive(i < startingPile + count);
             }
 
             string first = _wedges.Length > 0 && _wedges[0] != null

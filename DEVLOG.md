@@ -259,3 +259,56 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: The noisy-floor puzzle made no sound; play the supplied tea-cup clank when the rat steps on noisy tiles.
 - What changed: added `Assets/Resources/StrayRat/CanClank.mp3` (freesound "tea cup clank", 1.07 s). `SRStorePuzzle.ServerTickNoisy` now sends a clatter event every time a moving rat steps into a new can tile (and every 0.45 s while it keeps moving inside one). Every machine plays the clank as a 3D sound at that tile (audible up to ~22 m, slight random pitch) and the cans jump. Calling the guard cat and the "CLATTER! · THE CAT HEARD THAT" alert are still limited to once per `clatterCooldown` (2 s).
 - Result: Verb and win/loss unchanged. Each wrong step is now audible, so the rat learns the quiet path by ear.
+
+## Interaction 022 — Squeak radar, stash scent, top-of-screen alerts, gate snacks, cheese audit, alley floor, edge barriers
+
+- Date: 2026-11-23
+- Who asked: student
+- Request: Remove the brown sniff trail to the sewer; underground, the sniff should be a yellow trail to the stash. Put 3 cheese in the stash from the start. Move the bottom-of-screen alerts and chat to the top, flashing when temporary. A rat knocked out on the way out of a store drops its cheese where it was hit. Put stamina food behind the two-lever gates (shed / mouse-hole gate), with cheese sometimes there at random. Guarantee the right cheese count per round (last playtest said 2/3 with no third cheese visible). Close the gaps between the back-alley sidewalks and the alley floor. Add invisible barriers at the map edges. Add a left-click squeak that shows a 2 s minimap of all rats to every player (the cat also sees itself), then flashes away. Add sounds for the squeak and the pesticide spray (spray sound 0.65 s before to 0.4 s after the burst).
+- Findings:
+  - Alley gaps: `SRBlock.NorthFront` is 6.6 (the comment still said 9.0), so south-row houses end at z -16.6..-19.8 while the alley flagstone stopped at z -19. Where a house back was north of about -17.8, the 1.2 m back-walk ended short of the flagstone and the fallback ground showed through.
+  - Off-world: the cross street runs to z +30 / -40 but the houses beside it are only 10–13 m deep, so a player could walk behind the north row or behind south row B.
+  - Missing cheese: in multiplayer the third cheese always sat inside the shed behind the two-lever door, so it can look like there is no third cheese. Separately, the HUD count and each cheese's own state were two separate records with nothing checking them against each other.
+- What changed:
+  - `SRRat`: one yellow scent trail. Above ground it goes to the nearest cheese (still routed through store doors); in the sewer it goes to the stash. Left click = squeak (`squeakCooldown` 5 s, ignored while the ghost chat box is open).
+  - `SRCheeseStash.startingPile` = 3 decorative wedges always lit; stored cheese lights the next wedges. `ServerSetCount` for the audit.
+  - `SRHud`: interaction prompts, ghost chat, the chat input and the ghost cheese mark now stack under the NEXT panel at the top. Temporary ones (chat lines, ghost mark, pre-role toasts) flash three times like the ALERT panel and fade out. Left column shows the squeak cooldown. Squeak minimap bottom-right: street outline, rats A/B (ghost tint, hollow = in the sewer, ring = who squeaked, outline = you), and the cat only on the cat's own screen. 2 s steady (`squeakMapSeconds`), then 0.9 s flashing.
+  - `SRGame`: squeak ServerRpc (server checks it's a rat, 1.5 s server-side cooldown) → ClientRpc plays `Resources/StrayRat/RatSqueak.mp3` (half-3D, audible map-wide) and opens the minimap on every screen. Multiplayer third cheese: `gateCheeseChance` 0.5 puts it behind one of the two gates (shed or mouse-hole gate, picked at random); otherwise it goes to the open back-alley spot. A once-a-second server audit treats the cheese states as the truth: a cheese marked carried that no rat holds drops back to the ground, a cheese out of the world goes home, cheese left = active − stored, the stash pile is synced, and the rats win if everything is stored. A warning is logged if a multiplayer round doesn't have exactly 3 active cheese.
+  - `SRStorePuzzle`: a multiplayer spray hit on a carrying rat drops the cheese at the rat's position inside the store before knocking it out ("YOU DROPPED THE CHEESE"). The spray sound (`Resources/StrayRat/PesticideSpray.mp3`, 3D at the nozzles) starts `sprayLeadIn` 0.65 s before the burst (timed from the warning event) and stops `sprayTail` 0.4 s after it, with a short fade.
+  - `SRFood.KindSnack`; `SRBuild.BuildGateFood`: one produce snack inside the shed and one in the mouse-hole gate alcove (kept 0.9 m from the hole). Also records the two gate cheese spots into `SRGame.gateCheeseSpots`.
+  - `SRBlock`: alley flagstone (mesh and collider) widened north to z -16.2 (`AlleyFloorNorth`) under the three south-row building runs (not the courtyard or the cross street, which have their own ground).
+  - `SRBuild.BuildBounds`: invisible walls along the outer edge of both cross-street sidewalks (north: z 6.6..30; south: z -27..-40, leaving the alley crossing open), plus backstops behind the north row (z 20.2) and row B (z -39.6).
+  - Needs `Stray Rat/Build Scene (3P)` (gate food, gate cheese spots, alley floor, barriers), then `CGDD/Export Trace Docs`.
+- Result: Win/loss unchanged. New rat verb: squeak, which helps the team regroup but shows everyone's position to the cat too. Sniff is now "where's cheese" above ground and "where's the stash" below. The two-lever gates always pay out (stamina), and sometimes hold the third cheese.
+
+## Interaction 023 — Squeak map shows only the squeaker + you; prompts merged into the top box
+
+- Date: 2026-11-23
+- Who asked: student
+- Request: The squeak should reveal only the squeaking rat to everyone, with each player also seeing their own position. Bottom-of-screen action prompts should go into the top alert box rather than a separate box under it. The student picked these options when asked: the squeaker's dot tracks them live while the map is up, ghosts can still squeak, the action prompts and the ghost cheese mark merge into the top box, and an alert takes priority over a prompt. Chat, the chat input and the controls line go back to where they were originally.
+- What changed:
+  - `SRHud` squeak minimap: rebuilt every frame from two entries: the squeaking rat (live position, with the pulsing ring) and the viewer (rat or cat), outlined as YOU. The other rat and the cat no longer appear on anyone else's map.
+  - `SRHud.DrawGuide`: the order is cat stuck / just caught → ALERT toast → ghost MARK (flashes, live distance and bearing for 9 s) → ACTION prompt (`E ENTER THE SEWER`, `E STORE THE CHEESE`, `E EAT`, `TOO NARROW FOR A CAT`…, with the task moved to the small line) → normal NEXT task. `Prompt()` now only records the text.
+  - Ghost chat (bottom-left, still flashes when it arrives), the chat input (bottom centre) and the pre-role toasts (screen centre) are back in their original places.
+- Result: Win/loss and verbs unchanged. Squeaking now only gives away the rat that squeaks.
+
+## Interaction 024 — Action prompt split back out, spray alarm, original-style squeak map, north back-alley floor
+
+- Date: 2026-11-23
+- Who asked: student
+- Request: Undo merging the action prompts into the top box (back to a separate prompt under the task/alert box). Play the supplied warning alarm while the pesticide spray's red lights flash. Make the squeak minimap flash only once before it disappears, and reuse the original minimap (removed in Interaction 003) instead of the new one. Extend the back-alley flooring behind the north buildings too.
+- What changed:
+  - `SRHud`: the NEXT/ALERT box is back to tasks and alerts only. Action prompts (`E ENTER THE SEWER`, `E STORE THE CHEESE`, `E EAT`…) are their own dark plate just under it (`DrawPromptPlate`), with the ghost cheese mark below that (still flashes on arrival).
+  - `SRHud.DrawSqueakMap`: rebuilt in the style of the old `DrawRadar`: bottom-right, 220k wide, black 52% panel, thin amber border, small title above, faint amber blocks for the streets / alley / courtyard, square dots (white = you, green = rat, pale blue = ghost, red = cat), plus a thin ring on the rat that squeaked. The projection is updated to the regenerated block (x -26..120, z -40..30). Content is unchanged (squeaking rat live + your own position). It shows for 2 s, goes dark for 0.15 s, comes back for 0.3 s, then disappears (one flash).
+  - `SRStorePuzzle`: `Resources/StrayRat/SprayAlarm.mp3` (3.3 s, looped if the warning is longer) plays at the nozzles from the moment the red lights start flashing and fades out over 0.1 s when the burst fires. `alarmVolume` 0.55 (the clip is about 20 dB louder than the spray hiss).
+  - `SRBlock`: flagstone floor (mesh and collider, y 0.05) behind both halves of the north row, z +15.2..+27 (`NorthAlleyNear` / `NorthAlleyFar`), leaving the cross street out. `SRBuild.BuildBounds`: the north backstop moved to the outer edge of that floor (z +27.3). The cross-street barriers still keep players out of this area.
+  - Needs `Stray Rat/Build Scene (3P)` for the floor, then `CGDD/Export Trace Docs`.
+- Result: Win/loss and verbs unchanged.
+
+## Interaction 025 — Action prompt aligned with the task box, sniff/squeak hint, bigger squeak map
+
+- Date: 2026-11-23
+- Who asked: student
+- Request: Left-align the action prompt with the task box, add small text in it explaining R to sniff and left click to squeak, and make the minimap 50% bigger.
+- What changed: `SRHud.DrawPromptPlate` now starts at the task box's left edge (same `cw` width calculation as `DrawGuide`). For rats it adds a small dim second line, "R SNIFF · LEFT CLICK SQUEAK", and returns its height so the ghost mark stacks below it. `DrawSqueakMap` is 330k wide (was 220k), with 1.5× dots, ring and title text.
+- Result: Win/loss and verbs unchanged. No scene rebuild needed.

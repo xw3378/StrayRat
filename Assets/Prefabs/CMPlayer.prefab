@@ -327,7 +327,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 813715255
+  GlobalObjectIdHash: 2211560219
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -419,6 +419,10 @@ MonoBehaviour:
   ratEyeHeight: 0.24
   catEyeHeight: 0.31
   eyeFollowSharpness: 16
+  ratRadius: 0.08
+  ratHeight: 0.3
+  catRadius: 0.2
+  catHeight: 0.5
 --- !u!114 &5007801796260945814
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -439,7 +443,7 @@ MonoBehaviour:
   smellSeconds: 1.4
   scentColor: {r: 1, g: 0.92, b: 0.35, a: 0.9}
   trailScreenHeight: 0.2
-  sewerScentColor: {r: 0.55, g: 0.28, b: 0.08, a: 0.95}
+  squeakCooldown: 5
 --- !u!114 &9109751403649216600
 MonoBehaviour:
   m_ObjectHideFlags: 0
