@@ -49,7 +49,10 @@ namespace StrayRat.Web
                 Debug.LogError("[SRWS] 页面是 https，但中继配的是 ws://，浏览器会拦截。请改用 wss://");
             }
 
-            NetBootstrap.TransportOverride = CreateTransport;
+            // mpblocks v0.6.5 删掉了 NetBootstrap.TransportOverride 这个注入点：
+            // 它在 Awake 里固定 AddComponent<UnityTransport>()，并把
+            // NetworkConfig.NetworkTransport 指向那个组件。所以不能再"提前注册工厂"，
+            // 只能等它的 Awake 跑完（= 场景加载完成，OnSceneLoaded）再把传输层换掉。
             SceneManager.sceneLoaded += OnSceneLoaded;
 
             Debug.Log($"[SRWS] room={Room} role={(IsHost ? "host" : "client")} relay={RelayUrl}");
@@ -110,17 +113,36 @@ namespace StrayRat.Web
             return FallbackRelay;
         }
 
-        private static NetworkTransport CreateTransport(GameObject host)
+        /// <summary>
+        /// 把 NetworkManager 的传输层换成 WebSocket 版本。
+        ///
+        /// 那个 UnityTransport 组件必须留着：v0.6.5 的 NetBootstrap.StartServer / StartClient
+        /// 里写死了 <c>Manager.GetComponent&lt;UnityTransport&gt;().SetConnectionData(...)</c>，
+        /// 删掉它会直接抛 NullReferenceException。它只是留在那里当占位，
+        /// 真正收发字节的是 NetworkConfig.NetworkTransport 指向的 SRWebSocketTransport。
+        /// </summary>
+        private static void InstallTransport(NetworkManager manager)
         {
-            var transport = host.GetComponent<SRWebSocketTransport>();
+            if (manager == null)
+            {
+                Debug.LogError("[SRWS] 没有 NetworkManager，无法安装 WebSocket 传输层");
+                return;
+            }
+
+            var transport = manager.GetComponent<SRWebSocketTransport>();
             if (transport == null)
             {
-                transport = host.AddComponent<SRWebSocketTransport>();
+                transport = manager.gameObject.AddComponent<SRWebSocketTransport>();
             }
+
             transport.RelayUrl = RelayUrl;
             transport.Room = string.IsNullOrEmpty(Room) ? "default" : Room;
             transport.OnStatus += message => Debug.Log($"[SRWS] {message}");
-            return transport;
+
+            manager.NetworkConfig ??= new NetworkConfig();
+            manager.NetworkConfig.NetworkTransport = transport;
+
+            Debug.Log("[SRWS] 传输层已换成 WebSocket");
         }
 
         private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -135,6 +157,8 @@ namespace StrayRat.Web
             }
 
             if (bootstrap.Manager != null && bootstrap.Manager.IsListening) return;
+
+            InstallTransport(bootstrap.Manager);
 
             EnsureSpectator();
             EnsureTeleport();

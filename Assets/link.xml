@@ -1,0 +1,17 @@
+<linker>
+  <!--
+    WebGL 构建的托管代码剥离等级是 Low，而 GameObject.CreatePrimitive(PrimitiveType.Sphere)
+    会顺带 AddComponent<SphereCollider>()。这个类型在代码里没有任何显式引用，
+    IL2CPP 就把它剥掉了，运行时于是刷一行
+    "Can't add component because class 'SphereCollider' doesn't exist!"。
+
+    好在 SRSpill / SRStorePuzzle 建完图元就把碰撞体 Destroy 掉，功能上不受影响；
+    但网页版会把这条 error 当成致命错误弹诊断面板，挡住半个画面。
+    这里把几种图元碰撞体钉住，让浏览器里的表现和桌面一致。
+  -->
+  <assembly fullname="UnityEngine.PhysicsModule">
+    <type fullname="UnityEngine.SphereCollider" preserve="all" />
+    <type fullname="UnityEngine.BoxCollider" preserve="all" />
+    <type fullname="UnityEngine.CapsuleCollider" preserve="all" />
+  </assembly>
+</linker>
