@@ -116,9 +116,16 @@ namespace StrayRat
             {
                 if (kind == Kind.Maze) BuildMarketMaze();
                 else if (kind == Kind.Dark) BuildButcherDark();
+                HideShelvesInsideShop();
                 return;
             }
 
+            BuildKind(kind);
+            HideShelvesInsideShop();
+        }
+
+        private void BuildKind(Kind kind)
+        {
             switch (kind)
             {
                 case Kind.Maze: BuildMaze(false); break;
@@ -131,6 +138,63 @@ namespace StrayRat
                 case Kind.Levers: BuildLevers(); break;
                 case Kind.NoisyHard: BuildNoisy(); break;
             }
+        }
+
+        // ── 防闪烁：插进店里原有墙 / 货架里的那几块灰货架，只留碰撞、不画 ──
+        private static readonly HashSet<string> ShelfParts = new HashSet<string>
+        {
+            "Shelf", "Kick", "Lip", "Post", "Crawl", "DarkShelf",
+        };
+
+        private static readonly Collider[] OverlapBuf = new Collider[16];
+
+        /// <summary>
+        /// 谜题的灰货架是照着「店内净空」摆的，可店里本来就有侧墙、后墙、靠墙货架、柜台。
+        /// 两块几何体叠在一起时，叠住的那几个面离得只有几毫米甚至共面 —— GPU 每帧随机挑一个画，就是那种闪。
+        /// 这里把和店里原有碰撞体（墙 / 货架 / 柜台…）重叠的灰货架件的渲染关掉：碰撞照旧（还是挡人），
+        /// 看到的是店里原来那面墙 / 那排货架，不会再闪。没叠住的货架照常画，迷宫照样看得见。
+        /// </summary>
+        private void HideShelvesInsideShop()
+        {
+            Physics.SyncTransforms();
+            int hidden = 0;
+            foreach (Renderer r in _root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null || !ShelfParts.Contains(r.gameObject.name)) continue;
+
+                Bounds b = r.bounds;
+                // 往里收 1 厘米：只是「贴着」地板 / 墙面不算，要真的插进去才算。
+                Vector3 half = Vector3.Max(b.extents - Vector3.one * 0.01f, Vector3.one * 0.001f);
+                int n = Physics.OverlapBoxNonAlloc(b.center, half, OverlapBuf, Quaternion.identity, ~0, QueryTriggerInteraction.Ignore);
+                float vol = Mathf.Max(1e-6f, b.size.x * b.size.y * b.size.z);
+                for (int i = 0; i < n; i++)
+                {
+                    if (!IsShopGeometry(OverlapBuf[i])) continue;
+
+                    // 只有大半截插进去才藏：一排货架只是「一头顶着墙」时（超市迷宫里补的那几块）照常画，
+                    // 不然走道中间会多出一堵看不见的墙。贴墙摆、一半埋在墙里的那种才是闪的元凶。
+                    Bounds o = OverlapBuf[i].bounds;
+                    Vector3 lo = Vector3.Max(b.min, o.min), hi = Vector3.Min(b.max, o.max);
+                    Vector3 d = Vector3.Max(hi - lo, Vector3.zero);
+                    if (d.x * d.y * d.z / vol < 0.35f) continue;
+
+                    r.enabled = false;
+                    hidden++;
+                    break;
+                }
+            }
+
+            if (hidden > 0) Debug.Log("[SR] 谜题 " + PuzzleKind + "（店 #" + Store.StoreId + "）：" + hidden + " 块灰货架和店里原有几何重叠，只留碰撞不画");
+        }
+
+        /// <summary>店里原有的静态几何（墙 / 货架 / 柜台…）：不是谜题自己的、不是地板、不是玩家 / 奶酪 / 食物这类网络对象。</summary>
+        private bool IsShopGeometry(Collider c)
+        {
+            if (c == null || c.transform.IsChildOf(_root)) return false;
+            if (c is CharacterController || c.attachedRigidbody != null) return false;
+            if (c.GetComponentInParent<Unity.Netcode.NetworkObject>() != null) return false;
+            string n = c.gameObject.name;
+            return n != "Floor" && n != "Walk" && n != "Threshold";
         }
 
         private Vector3 W(float u, float y, float v) => Store.ToWorld(u, y, v);
@@ -393,8 +457,9 @@ namespace StrayRat
                         }
                     }
 
+                    // 落在门外、脸朝着店门（Store.transform.forward 朝街，反过来就是朝店里）。
                     Vector3 o = Store.DoorOutside;
-                    float yaw = Quaternion.LookRotation(Store.transform.forward).eulerAngles.y;
+                    float yaw = Quaternion.LookRotation(-Store.transform.forward).eulerAngles.y;
                     game.ServerTeleport(rat, new Vector3(o.x, 0.2f, o.z), yaw);
                     game.ServerStorePuzzleEvent(Store.StoreId, EvSprayHit, dropped ? 1 : 0, rat.OwnerClientId);
                     Debug.Log("[SR] 喷雾把 " + rat.RoleLabel + " 喷出店 #" + Store.StoreId + (dropped ? "（奶酪掉在店里）" : ""));
@@ -929,7 +994,8 @@ namespace StrayRat
 
                 bool alert = Time.time - _lastClatter >= clatterCooldown;
                 if (alert) _lastClatter = Time.time;
-                game.ServerStorePuzzleEvent(Store.StoreId, EvClatter, cell | (alert ? AlertFlag : 0), ulong.MaxValue);
+                // 带上是哪只老鼠踩的：猫的屏幕上要把它画到小地图上。
+                game.ServerStorePuzzleEvent(Store.StoreId, EvClatter, cell | (alert ? AlertFlag : 0), rat.OwnerClientId);
                 if (!alert) continue;
 
                 AlertCats(Store.DoorOutside);
@@ -1088,6 +1154,9 @@ namespace StrayRat
                             _tileKick[nc, nr] = dc == 0 && dr == 0 ? 1f : 0.5f;
                         }
                     }
+                    // 猫：踩响易拉罐的那只老鼠出现在猫的小地图上（每响一声刷新一次）。
+                    if (me != null && me.IsCat && hud != null) hud.OnCanClatter(ratClientId);
+
                     if (alert && hud != null)
                     {
                         if (meInside) hud.Toast("CLATTER!  ·  THE CAT HEARD THAT", SRHud.AlertKind.Danger);

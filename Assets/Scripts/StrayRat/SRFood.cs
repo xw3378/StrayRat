@@ -36,7 +36,7 @@ namespace StrayRat
         [Tooltip("吃掉之后多少秒重新上货。")]
         [SerializeField] private float respawnSeconds = 16f;
 
-        [Tooltip("一口回多少耐力（0…1，按冲刺条上限的比例）。")]
+        [Tooltip("一口回多少耐力（0…1，按冲刺条上限的比例）。另外每吃一份，耐力上限 +20 点（见 SRRole.staminaPerSnack）。")]
         [SerializeField] private float staminaRefill = 0.8f;
 
         [Tooltip("食物的模型：吃掉时藏起来。")]

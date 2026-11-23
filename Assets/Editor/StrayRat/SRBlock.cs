@@ -105,6 +105,9 @@ namespace StrayRat.EditorTools
 
         public static readonly List<StoreSpec> Stores = new List<StoreSpec>();
 
+        /// <summary>临街铺子店内白墙（侧墙 / 后墙）的厚度。原来 0.30，减半。</summary>
+        public const float ShopInnerWall = 0.15f;
+
         /// <summary>店内地坪高度（和人行道 0.16 只差 1.5 公分，门口不落差）。</summary>
         public const float ShopFloorY = 0.175f;
 
@@ -2200,7 +2203,7 @@ namespace StrayRat.EditorTools
         private static void StoreColliders(Transform colRoot, float x0, float x1, float frontZ, float zBack,
                                            int facing, float groundH, float H, float inFront, float inBack)
         {
-            const float t = 0.30f;
+            const float t = ShopInnerWall;
             float w = x1 - x0;
             float cx = (x0 + x1) * 0.5f;
             float depth = Mathf.Abs(frontZ - zBack);
@@ -2428,7 +2431,9 @@ namespace StrayRat.EditorTools
         private static void ShopShell(MeshKit kit, MatSet m, float x0, float x1,
                                       float zBack, float zFront, float groundH, int facing)
         {
-            const float t = 0.30f;
+            // 内墙厚度：原来 0.30，和外面那层立面 / 楼体外壳叠得太多（叠住的面在闪），减半到 0.15。
+            // StoreColliders 的侧墙碰撞用同一个数（ShopInnerWall），看到的墙和挡人的墙对得上。
+            const float t = ShopInnerWall;
             float w = x1 - x0;
             float d = Mathf.Abs(zFront - zBack);
             if (d < 2f || w < 2f) return;

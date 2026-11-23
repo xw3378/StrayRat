@@ -126,6 +126,8 @@ namespace StrayRat
 
             Hp = SRLevels.StartHp;
             _invulnUntil = Time.time + SRLevels.StartGraceSeconds;
+            SRRole levelRat = FindRat();
+            if (levelRat != null) levelRat.ServerClearStaminaBonus();   // 吃东西攒的上限只算这一关
             SendRatToStart();
 
             _phase = Phase.Playing;

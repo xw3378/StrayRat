@@ -2,6 +2,7 @@
 // @calls SRMover SRRat SRCat SRGame SRHud
 // @tune SprintMaxSeconds:float:1-10:猫一次冲刺最长持续时间（秒）
 // @tune RatStaminaMultiplier:float:0.3-1.5:老鼠耐力上限 = 猫的 × 这个值（0.7 = 少 30%）
+// @tune StaminaPerSnack:int:0-100:每吃一份补耐力的食物，耐力上限多加几点（界面上满格是 100 点），每回合清零
 // @tune GhostAlpha:float:0.05-0.8:别人看到的鬼魂老鼠有多不透明（越小越透明）
 // @tune SprintRegenPerSecond:float:0.1-5:耐力每秒恢复量（秒/秒），越小越难连续冲刺
 
@@ -41,6 +42,9 @@ namespace StrayRat
         [Tooltip("老鼠耐力上限 = 猫的 × 这个值。0.7 = 比猫少 30%：老鼠冲得快，但冲不久。")]
         [SerializeField] private float ratStaminaMultiplier = 0.7f;
 
+        [Tooltip("每吃一份食物，耐力上限多加几点（界面满格 100 点）。不封顶，新回合清零。")]
+        [SerializeField] private int staminaPerSnack = 20;
+
         [Tooltip("耐力每秒恢复量（秒/秒）。低于 1 时猫鼠都需要等一会儿才能再冲刺。")]
         [SerializeField] private float sprintRegenPerSecond = 0.7f;
 
@@ -61,6 +65,10 @@ namespace StrayRat
 
         private readonly NetworkVariable<float> _stamina = new NetworkVariable<float>(
             0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        // 吃东西攒下的耐力上限加成（点数，100 点 = 原来的满格）。服务器写；HUD 读它显示 "87/120"。
+        private readonly NetworkVariable<int> _staminaBonus = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         // 手上有没有奶酪。数量最多一块，所以是 bool 而不是 id：
         // 别人只需要「他叼着东西」这个事实，具体是哪一块只有服务器关心。
@@ -122,7 +130,16 @@ namespace StrayRat
         /// <summary>服务器专用：手上那块奶酪。客户端拿到的是 null。</summary>
         public SRCheese ServerCarried => _serverCarried;
         /// <summary>这个角色的耐力上限（秒）。老鼠 = 猫 × ratStaminaMultiplier。</summary>
-        public float SprintMaxSeconds => IsRat ? sprintMaxSeconds * ratStaminaMultiplier : sprintMaxSeconds;
+        public float SprintMaxSeconds => BaseSprintMaxSeconds * (1f + _staminaBonus.Value / 100f);
+
+        /// <summary>没吃任何东西时的耐力上限（秒）= 界面上的 100 点。</summary>
+        public float BaseSprintMaxSeconds => IsRat ? sprintMaxSeconds * ratStaminaMultiplier : sprintMaxSeconds;
+
+        /// <summary>耐力上限（点）：100 + 吃东西攒的加成。</summary>
+        public int StaminaMaxPoints => 100 + _staminaBonus.Value;
+
+        /// <summary>当前耐力（点），和 StaminaMaxPoints 同一个刻度。</summary>
+        public int StaminaPoints => BaseSprintMaxSeconds <= 0f ? 0 : Mathf.RoundToInt(_stamina.Value / BaseSprintMaxSeconds * 100f);
 
         /// <summary>耐力百分比 0…1，HUD 用。</summary>
         public float Stamina01 => SprintMaxSeconds <= 0f ? 0f : Mathf.Clamp01(_stamina.Value / SprintMaxSeconds);
@@ -243,6 +260,9 @@ namespace StrayRat
         {
             if (!IsServer) return;
 
+            // 每吃一份：上限先长 staminaPerSnack 点（不封顶），再照原来的比例回一段。
+            _staminaBonus.Value += Mathf.Max(0, staminaPerSnack);
+
             float max = SprintMaxSeconds;
             _staminaServer = Mathf.Clamp(
                 _staminaServer + max * Mathf.Clamp01(fraction), 0f, max);
@@ -269,6 +289,15 @@ namespace StrayRat
         {
             if (!IsServer) return;
             _stuck.Value = false;
+        }
+
+        /// <summary>服务器：新回合 / 新关卡 / 新角色 —— 吃东西攒的上限加成清零。</summary>
+        public void ServerClearStaminaBonus()
+        {
+            if (!IsServer) return;
+            _staminaBonus.Value = 0;
+            _staminaServer = Mathf.Min(_staminaServer, SprintMaxSeconds);
+            _stamina.Value = _staminaServer;
         }
 
         /// <summary>服务器：回合开始时把耐力回满。</summary>

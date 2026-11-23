@@ -312,3 +312,37 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: Left-align the action prompt with the task box, add small text in it explaining R to sniff and left click to squeak, and make the minimap 50% bigger.
 - What changed: `SRHud.DrawPromptPlate` now starts at the task box's left edge (same `cw` width calculation as `DrawGuide`). For rats it adds a small dim second line, "R SNIFF · LEFT CLICK SQUEAK", and returns its height so the ghost mark stacks below it. `DrawSqueakMap` is 330k wide (was 220k), with 1.5× dots, ring and title text.
 - Result: Win/loss and verbs unchanged. No scene rebuild needed.
+
+## Interaction 026 — CONTINUE button after a round, cans show the rat on the cat's minimap
+
+- Date: 2026-11-23
+- Who asked: student
+- Request: Replace the automatic restart after a round with a clickable continue button. When a rat steps on the noisy-floor cans, show that rat on the cat's minimap.
+- What changed:
+  - `SRGame`: `ServerEnd` no longer starts a restart timer. `RequestContinue` → ServerRpc → `ServerRestart`; any player's click restarts the round for everyone. Clicks in the first `continueDelay` seconds (1.5 s, replacing `restartSeconds`) are ignored, so a cat mid-catch or a rat mid-squeak doesn't skip the results.
+  - `SRHud.DrawRoundEnd`: an orange CONTINUE button replaces the countdown. It's greyed out during `continueDelay`.
+  - `SRStorePuzzle`: the clatter event now carries the stepping rat's client id. On the cat's machine, every clank calls `SRHud.OnCanClatter`, which shows the squeak minimap titled "CANS · RAT A/B" with that rat (live) and the cat. It stays up while the rat keeps walking on cans.
+- Result: Win/loss unchanged. The cat gets a location read from the noisy floor in addition to the guard bot / "heard" cue.
+
+## Interaction 027 — Grey puzzle shelves no longer flicker
+
+- Date: 2026-11-23
+- Who asked: student
+- Request: Make the store's collision walls invisible to stop the flickering. When asked, the student said they meant the grey shelf puzzle walls.
+- Cause: puzzle shelves are laid out on the store's clear floor area, so the edge rows (and some posts) sit half inside the store's own side / back walls or wall shelves. Overlapping surfaces that close together z-fight.
+- What changed: `SRStorePuzzle.HideShelvesInsideShop` runs after every puzzle build. It checks each grey shelf piece (Shelf / Kick / Lip / Post / Crawl / DarkShelf) for overlap with the store's existing static colliders (walls, fixtures, counters; not the floor, not network objects, not the puzzle itself). If at least 35% of the piece's volume is inside one, its renderer is turned off and its collider is kept. Free-standing shelves, and shelves that only butt into a wall at one end, are still drawn, so the maze stays readable. The count of hidden pieces is logged per store.
+- Result: Win/loss and verbs unchanged. No scene rebuild needed.
+
+## Interaction 028 — Face the store after a spray, thinner shop walls, snacks grow max stamina, sniff/squeak backing, carry-aware sniff
+
+- Date: 2026-11-23
+- Who asked: student
+- Request: A rat sprayed out of a store should face the store. Halve the building walls to fix the exterior skin / interior wall overlap. Each stamina food raises max stamina by 20. Remove the sniff/squeak hint from the action prompt and put a lighter translucent box behind the top-left sniff/squeak lines. Sniff should lead to the stash when carrying cheese, otherwise to the nearest collectible cheese. When asked, the student chose: no cap and reset each round, keep the 80% refill on top, route the trail through the manhole/ladder when the target is on the other level, and halve the shop interior walls only.
+- What changed:
+  - `SRStorePuzzle`: the spray knock-out teleport uses `-Store.forward` for the yaw, so the rat lands outside the door facing it.
+  - `SRBlock.ShopInnerWall` = 0.15 (was 0.30) for the street shops' white interior side/back walls (`ShopShell`) and their side-wall colliders (`StoreColliders`, so `RoomMin` / `RoomMax` grow by 0.15 per side). The supermarket / butcher shells are unchanged.
+  - `SRRole`: networked `_staminaBonus` (points). `SprintMaxSeconds` = base × (1 + bonus / 100). `ServerRefillStamina` adds `staminaPerSnack` (20) to the max, then refills 80% of the new max as before. `ServerClearStaminaBonus` is called on role assignment, on round restart (`SRGame`) and on single-player level load (`SRLevelDirector`), but not on a single-player catch. HUD stamina reads "current / max" in points (e.g. 87/120), and the max turns green when above 100.
+  - `SRHud`: the action prompt no longer has the hint line. The rat's "SNIFF READY · R / SNIFF IN x" and "SQUEAK …" lines sit on a 38%-black box (the task box is 58%). The green-spill line moved below the box.
+  - `SRRat.ScentTarget`: carrying → stash; not carrying → nearest cheese on the ground. If the target is on the other level (surface ↔ sewer, including cheese dropped in the sewer), the trail goes to the manhole (on the surface) or ladder (in the sewer) with the shortest total route (`SRManhole.BestRoute`: walk to it + from its landing point to the target). After changing level, the next R points at the target itself.
+  - Needs `Stray Rat/Build Scene (3P)` for the walls, then `CGDD/Export Trace Docs`.
+- Result: Win/loss unchanged. Eating now builds a longer sprint over the round, which rewards detours to shops and gates.

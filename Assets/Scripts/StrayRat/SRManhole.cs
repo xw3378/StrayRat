@@ -94,6 +94,30 @@ namespace StrayRat
         public static int Count => All.Count;
 
         /// <summary>
+        /// 要去另一层的某个点（地面上 → 下水道里的窝 / 下水道里 → 地面上的奶酪）：走哪个出入口总路程最短。
+        /// 路程 = 走到出入口 + 从落点走到目标。气味线（SRRat）用它决定先往哪个井盖 / 梯子飘。
+        /// </summary>
+        public static SRManhole BestRoute(Vector3 from, Vector3 to, bool isExit)
+        {
+            SRManhole best = null;
+            float bestCost = float.MaxValue;
+
+            for (int i = 0; i < All.Count; i++)
+            {
+                SRManhole m = All[i];
+                if (m == null || m.isExit != isExit) continue;
+
+                float cost = Vector3.Distance(from, m.transform.position) + Vector3.Distance(m.targetPosition, to);
+                if (cost >= bestCost) continue;
+
+                bestCost = cost;
+                best = m;
+            }
+
+            return best;
+        }
+
+        /// <summary>
         /// 找某一类出入口（井盖 / 梯脚），不限距离 —— 提示框要能说"最近的井盖在 40 米外"。
         /// </summary>
         public static SRManhole NearestTo(Vector3 position, bool isExit)

@@ -1,8 +1,8 @@
-// @role 回合的权威：分角色、记奶酪（每回合摆好、每秒对账，保证场上奶酪数和计数一致）、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、老鼠吱一声的雷达广播、判定胜负并自动重开。
+// @role 回合的权威：分角色、记奶酪（每回合摆好、每秒对账，保证场上奶酪数和计数一致）、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、老鼠吱一声的雷达广播、判定胜负；回合结束后等任意一名玩家点 CONTINUE 才重开。
 // @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill SRStore SRStorePuzzle
 // @tune RespawnGhosts:bool::鬼魂会不会重生（默认 false：被抓后一直是鬼魂直到回合结束）
 // @tune GhostSeconds:float:3-40:只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒）
-// @tune RestartSeconds:float:2-30:回合结束后多久自动重开（秒）
+// @tune ContinueDelay:float:0-5:回合结束后多久 CONTINUE 按钮才能按（秒），防止结束那一下正在点鼠标的人误触
 // @tune HostPlaysCat:bool::房主是否当猫（默认 false，房主是 Rat A，方便单人先跑通）
 // @tune GateCheeseChance:float:0-1:联机每回合第三块奶酪放进某道双拉杆门后（储物间 / 老鼠洞闸门）的概率，否则放在后巷的空地上
 
@@ -42,8 +42,10 @@ namespace StrayRat
         [Tooltip("只在 respawnGhosts 打开时有用：当鬼魂多少秒后重生。")]
         [SerializeField] private float ghostSeconds = 12f;
 
-        [Tooltip("回合结束后多久自动重开（秒）。")]
-        [SerializeField] private float restartSeconds = 8f;
+        [Tooltip("回合结束后多久 CONTINUE 按钮才能按（秒）：结束那一刻猫正在点左键抓、老鼠正在点左键吱，别误触。")]
+        [SerializeField] private float continueDelay = 1.5f;
+
+        private float _endedAt;
 
         [Tooltip("勾上则房主当猫；默认房主是 Rat A，方便一个人先跑通流程。")]
         [SerializeField] private bool hostPlaysCat;
@@ -175,7 +177,7 @@ namespace StrayRat
         public int TotalCheese => _totalCheese.Value;
         public bool Ended => _ended.Value;
         public int Winner => _winner.Value;
-        public float RestartSeconds => restartSeconds;
+        public float ContinueDelay => continueDelay;
         public float GhostSeconds => ghostSeconds;
         public bool SinglePlayer => _singlePlayer;
         public bool SpillPickupAvailable => _spillAvailable.Value;
@@ -290,6 +292,7 @@ namespace StrayRat
 
                 taken.Add(chosen);
                 role.SetServerRole(chosen);
+                role.ServerClearStaminaBonus();
                 role.ServerResetStamina();
 
                 Debug.Log("[SR] 分配角色 clientId=" + role.OwnerClientId + " → " + role.RoleLabel);
@@ -529,15 +532,26 @@ namespace StrayRat
             _ended.Value = true;
             _winner.Value = winner;
 
+            _endedAt = Time.time;
             RoundEndedClientRpc(winner);
-            Debug.Log("[SR] 回合结束，winner=" + winner);
-
-            StartCoroutine(RestartAfter());
+            Debug.Log("[SR] 回合结束，winner=" + winner + "（等玩家点 CONTINUE）");
         }
 
-        private IEnumerator RestartAfter()
+        /// <summary>客户端：结算面板上点了 CONTINUE。任何一名玩家点都算，所有人一起进下一回合。</summary>
+        public void RequestContinue()
         {
-            yield return new WaitForSeconds(Mathf.Max(1f, restartSeconds));
+            if (!IsSpawned) return;
+            if (IsServer) ServerContinue();
+            else RequestContinueServerRpc();
+        }
+
+        [ServerRpc(RequireOwnership = false)]
+        private void RequestContinueServerRpc(ServerRpcParams rpcParams = default) => ServerContinue();
+
+        private void ServerContinue()
+        {
+            if (!IsServer || !_ended.Value) return;
+            if (Time.time - _endedAt < continueDelay) return;
             ServerRestart();
         }
 
@@ -567,6 +581,7 @@ namespace StrayRat
                 if (role == null || !role.HasRole) continue;
                 role.ServerSetCarried(null);
                 role.SetServerCaught(false);
+                role.ServerClearStaminaBonus();   // 吃东西攒的上限只算这一回合
                 role.ServerResetStamina();
                 ServerTeleportPlayer(role, SpawnFor(role.Role));
             }

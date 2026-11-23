@@ -22,14 +22,17 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRCheese | BobHeight | float | 0-0.5 | — | 上下浮动幅度（米），纯本地表现 |
 | SRCheese | SpinDegreesPerSecond | float | 0-180 | — | 自转速度（度/秒），让奶酪在暗处更显眼 |
 | SRCheeseStash | StoreRadius | float | 1-4 | — | 老鼠站在多近能把奶酪放下（米） |
+| SRCheeseStash | StartingPile | int | 0-6 | — | 窝里一开局就摆着几块奶酪（纯装饰，不计分） |
 | SRFridge | OpenAngle | float | 30-150 | — | 门开到多少度 |
 | SRFridge | SwingSeconds | float | 0.1-2 | — | 开 / 关门要多久（秒） |
 | SRFridge | LightIntensity | float | 0-20 | — | 门开着时门外那盏灯的亮度 |
 | SRGame | GhostSeconds | float | 3-40 | — | 只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒） |
-| SRGame | RestartSeconds | float | 2-30 | — | 回合结束后多久自动重开（秒） |
+| SRGame | ContinueDelay | float | 0-5 | — | 回合结束后多久 CONTINUE 按钮才能按（秒），防止结束那一下正在点鼠标的人误触 |
+| SRGame | GateCheeseChance | float | 0-1 | — | 联机每回合第三块奶酪放进某道双拉杆门后（储物间 / 老鼠洞闸门）的概率，否则放在后巷的空地上 |
 | SRHud | UiScale | float | 0.6-2 | — | 整体界面缩放（1 为 1080p 基准） |
 | SRHud | ToastSeconds | float | 1-6 | — | 没有顶部任务框时（还没分到角色）屏幕中间提示条的停留时间（秒） |
 | SRHud | AlertSeconds | float | 1-12 | — | 提示在顶部任务框里闪现、停留多久再恢复成任务（秒） |
+| SRHud | SqueakMapSeconds | float | 0.5-6 | — | 吱一声后小地图稳定显示多久（秒），之后闪一下（约 0.45 秒）消失 |
 | SRLevels | StartHp | int | 10-200 | 50 | 每关开局的血量 |
 | SRLevels | Damage | int | 1-50 | 10 | 被抓 / 被门光照到扣多少血 |
 | SRLevels | InvulnSeconds | float | 0-10 | 3 | 被抓后回起点的无敌秒数 |
@@ -57,12 +60,14 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRRat | SmellCooldown | float | 2-20 | — | 嗅觉冷却（秒） |
 | SRRat | SmellSeconds | float | 0.5-3 | — | 气味线显示时间（秒） |
 | SRRat | TrailScreenHeight | float | 0.05-0.5 | — | 气味线起点在屏幕上的高度（0 底 1 顶），起点贴地在脚前 |
+| SRRat | SqueakCooldown | float | 1-20 | — | 吱一声（左键雷达）的冷却（秒） |
 | SRRatAnim | ReferenceSpeed | float | 0.5-6 | — | 动画按 1 倍速播放时对应的移动速度（米/秒） |
 | SRRatAnim | MaxPlaybackRate | float | 0.5-4 | — | 动画最快放几倍速 |
 | SRRatAnim | StopSpeed | float | 0-0.5 | — | 低于这个速度算站住（米/秒） |
 | SRRatAnim | IdleBlendSpeed | float | 1-30 | — | 跑姿和站姿之间切换有多快（越大越快） |
 | SRRole | SprintMaxSeconds | float | 1-10 | — | 猫一次冲刺最长持续时间（秒） |
 | SRRole | RatStaminaMultiplier | float | 0.3-1.5 | — | 老鼠耐力上限 = 猫的 × 这个值（0.7 = 少 30%） |
+| SRRole | StaminaPerSnack | int | 0-100 | — | 每吃一份补耐力的食物，耐力上限多加几点（界面上满格是 100 点），每回合清零 |
 | SRRole | GhostAlpha | float | 0.05-0.8 | — | 别人看到的鬼魂老鼠有多不透明（越小越透明） |
 | SRRole | SprintRegenPerSecond | float | 0.1-5 | — | 耐力每秒恢复量（秒/秒），越小越难连续冲刺 |
 | SRSewerAtmosphere | AmbientInside | float | 0-1 | — | 地下时的环境光强度 |
@@ -80,6 +85,9 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRStore | JamWidth | float | 0.2-0.6 | — | 超市 / 肉店被抽中时自动门只开多宽（米） |
 | SRStorePuzzle | SprayGap | float | 3-10 | — | 喷雾两次之间隔多少秒（三档：7 / 5.5 / 4.5） |
 | SRStorePuzzle | SprayWarn | float | 1-4 | — | 喷之前预警多少秒（三档：2.5 / 2 / 1.5） |
+| SRStorePuzzle | SprayLeadIn | float | 0-2 | — | 喷雾声比真正喷出提前多少秒开始（秒） |
+| SRStorePuzzle | SprayTail | float | 0-2 | — | 喷完之后喷雾声再持续多少秒（秒） |
+| SRStorePuzzle | AlarmVolume | float | 0-1 | — | 喷雾预警（红灯闪）时警报声的音量 |
 | SRStorePuzzle | LeverWindow | float | 2-12 | — | 两根拉杆要在多少秒内都拉下（秒） |
 | SRStorePuzzle | ClatterCooldown | float | 0.5-6 | — | 易拉罐响一次之后多久才会再响（秒） |
 | SRStorePuzzle | GuardPaceSeconds | float | 2-30 | — | 看门猫在店门口来回踱多久（秒） |

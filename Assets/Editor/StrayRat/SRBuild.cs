@@ -2463,7 +2463,7 @@ namespace StrayRat.EditorTools
             SetBool(game, "hostPlaysCat", false);
             // 被抓之后当 12 秒鬼魂：够它飘到奶酪旁边、给活着的同伴报一次点，也给了猫追第二只的时间。
             SetFloat(game, "ghostSeconds", 12f);
-            SetFloat(game, "restartSeconds", 8f);
+            SetFloat(game, "continueDelay", 1.5f);
 
             var clip = AssetDatabase.LoadAssetAtPath<AudioClip>(NomClipPath);
             if (clip != null) SetRef(game, "cheeseClip", clip);

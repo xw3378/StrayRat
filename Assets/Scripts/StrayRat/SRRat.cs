@@ -1,4 +1,4 @@
-// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 排出一条黄色气味线（地面上→最近奶酪，奶酪在店里时绕进店门；下水道里→奶酪窝）；左键吱一声（所有人屏幕上弹出小地图：吱的那只老鼠的实时位置 + 看图的人自己）；跑动时上报脚步声。
+// @role 老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 排出一条黄色气味线（地面上→最近奶酪，奶酪在店里时绕进店门；下水道里→奶酪窝）；左键吱一声（所有人屏幕上弹出小地图：吱的那只老鼠的实时位置 + 看图的人自己）；R 的气味线：叼着奶酪→窝，没叼→最近能捡的奶酪，目标在另一层时先引到井盖 / 梯子；跑动时上报脚步声。
 //       死了变成鬼魂后：收不了奶酪，但仍然能 R 嗅、能 Q 报点、能聊天，猫也抓不到它。
 // @calls SRRole SRMover SRGame SRCheese SRCat SRHud SRManhole SRSewerAtmosphere SRSpill SRStore SRStorePuzzle
 // @tune PickupRange:float:0.5-4:收奶酪判定距离（米）
@@ -392,8 +392,9 @@ namespace StrayRat
         public float SqueakCooldownSeconds => squeakCooldown;
 
         // ── R：气味线，只在自己屏幕上 ───────────────────────────────────
-        // 地面上：黄色指向最近的奶酪；下水道里：黄色指向奶酪窝（把奶酪放进去的地方）。
-        // 原来那条通往井盖的深棕色线已经去掉 —— 井盖上冒着白汽，用不着再闻。
+        // 叼着奶酪：黄色指向奶酪窝；没叼：指向最近一块能捡的奶酪。
+        // 目标在另一层（地面上要去窝 / 下水道里要去奶酪）时，先引到路程最短的那个井盖 / 梯子，
+        // 下去 / 上来之后再按 R，线就接着指向目标本身。
         private void TrySmell()
         {
             if (Time.time < _readyAtSmell) return;
@@ -407,30 +408,41 @@ namespace StrayRat
             _scent.gameObject.SetActive(true);
         }
 
-        /// <summary>这一刻气味线该指向哪：下水道里 → 窝；地面上 → 最近的奶酪。</summary>
+        /// <summary>这一刻气味线该指向哪（见上面的规则）。</summary>
         private bool ScentTarget(out Vector3 target)
         {
-            if (SRSewerAtmosphere.LocalInside)
+            bool underground = SRSewerAtmosphere.LocalInside;
+            Vector3 goal;
+            bool goalUnderground;
+
+            if (_role != null && _role.Carrying)
             {
                 SRCheeseStash stash = SRCheeseStash.Active;
-                if (stash != null)
-                {
-                    target = stash.transform.position + Vector3.up * 0.12f;
-                    return true;
-                }
+                if (stash == null) { target = Vector3.zero; return false; }
+                goal = stash.transform.position;
+                goalUnderground = true;
             }
             else
             {
                 SRCheese cheese = FindNearestCheese(out _);
-                if (cheese != null)
+                if (cheese == null) { target = Vector3.zero; return false; }
+                goal = cheese.transform.position;
+                goalUnderground = goal.y < -1f;   // 被抓时掉在下水道里的奶酪
+            }
+
+            // 目标在另一层：先引到路程最短的井盖（地面上）/ 梯子（下水道里）。
+            if (underground != goalUnderground)
+            {
+                SRManhole hole = SRManhole.BestRoute(transform.position, goal, isExit: underground);
+                if (hole != null)
                 {
-                    target = cheese.transform.position + Vector3.up * 0.12f;
+                    target = hole.transform.position + Vector3.up * 0.08f;
                     return true;
                 }
             }
 
-            target = Vector3.zero;
-            return false;
+            target = goal + Vector3.up * 0.12f;
+            return true;
         }
 
         private static LineRenderer MakeTrail(string name)

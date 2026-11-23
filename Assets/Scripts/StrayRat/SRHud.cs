@@ -621,7 +621,9 @@ namespace StrayRat
             {
                 float barY = listY + 32f * k;
                 Text(x, barY, "STAMINA", tiny, InkDim, TextAnchor.UpperLeft);
-                Text(x + 210f * k, barY, Mathf.RoundToInt(me.Stamina01 * 100f) + "/100", tiny, InkDim, TextAnchor.UpperRight);
+                // 上限会随吃东西长（每份 +20 点），所以右边写「当前 / 上限」两个数。
+                Text(x + 210f * k, barY, me.StaminaPoints + "/" + me.StaminaMaxPoints, tiny,
+                    me.StaminaMaxPoints > 100 ? BarOn : InkDim, TextAnchor.UpperRight);
                 SegBar(new Rect(x, barY + 26f * k, 210f * k, 10f * k), me.Stamina01, BarOn);
 
                 if (me.IsCat)
@@ -637,15 +639,27 @@ namespace StrayRat
                     var ratComp = me.GetComponent<SRRat>();
                     if (ratComp != null)
                     {
-                        Text(x, barY + 46f * k, "SNIFF IN " + ratComp.SmellCooldownRemaining.ToString("F1"), tiny, InkDim, TextAnchor.UpperLeft);
+                        float sn = ratComp.SmellCooldownRemaining;
                         float sq = ratComp.SqueakCooldownRemaining;
-                        Text(x, barY + 72f * k, sq > 0f ? "SQUEAK IN " + sq.ToString("F1") : "SQUEAK READY  ·  LEFT CLICK", tiny, InkDim, TextAnchor.UpperLeft);
+                        string sniffLine = sn > 0f ? "SNIFF IN " + sn.ToString("F1") : "SNIFF READY  ·  R";
+                        string squeakLine = sq > 0f ? "SQUEAK IN " + sq.ToString("F1") : "SQUEAK READY  ·  LEFT CLICK";
+
+                        // 两行垫一块半透明黑底（比任务框的 0.58 淡）：街上很亮时细字也读得清。
+                        GUIStyle st = Style(tiny, InkDim, TextAnchor.UpperLeft);
+                        float tw = Mathf.Max(st.CalcSize(new GUIContent(sniffLine)).x, st.CalcSize(new GUIContent(squeakLine)).x);
+                        float padX = 10f * k, padY = 4f * k;
+                        GUI.color = new Color(0f, 0f, 0f, 0.38f);
+                        GUI.DrawTexture(new Rect(x - padX, barY + 46f * k - padY, tw + padX * 2f, 52f * k + padY * 2f), Texture2D.whiteTexture);
+                        GUI.color = Color.white;
+
+                        Text(x, barY + 46f * k, sniffLine, tiny, InkDim, TextAnchor.UpperLeft);
+                        Text(x, barY + 72f * k, squeakLine, tiny, InkDim, TextAnchor.UpperLeft);
                     }
 
                     // 手里有绿黏液：左栏多一行，提醒随时能按 F。
                     if (me.HasSpill)
                     {
-                        Text(x, barY + 98f * k, "GREEN SPILL  ·  PRESS F", tiny, SRSpill.SpillGreen, TextAnchor.UpperLeft);
+                        Text(x, barY + 108f * k, "GREEN SPILL  ·  PRESS F", tiny, SRSpill.SpillGreen, TextAnchor.UpperLeft);
                     }
                 }
             }
@@ -664,8 +678,7 @@ namespace StrayRat
             {
                 // 左边和任务框对齐（任务框宽 cw、居中，见 DrawGuide）。
                 float cw = Mathf.Min(w * 0.62f, 980f * k);
-                string hint = me != null && me.IsRat ? "R  SNIFF   ·   LEFT CLICK  SQUEAK" : null;
-                under += DrawPromptPlate((w - cw) * 0.5f, under, _promptText, _promptSize, _promptColor, hint, k) + 10f * k;
+                under += DrawPromptPlate((w - cw) * 0.5f, under, _promptText, _promptSize, _promptColor, null, k) + 10f * k;
             }
             DrawGhostMark(me, w, h, k, under);
             DrawSqueakMap(me, w, h, k);
@@ -1464,6 +1477,25 @@ namespace StrayRat
             _squeakFrom = string.IsNullOrEmpty(squeakerLabel) ? "A RAT" : squeakerLabel.ToUpperInvariant();
         }
 
+        /// <summary>
+        /// 店里的易拉罐被踩响了（只在猫的机器上调用）：和吱一声同一张小地图，画出踩响的那只老鼠 + 猫自己。
+        /// 老鼠一直在罐子上走，就一直刷新，地图一直亮着。
+        /// </summary>
+        public void OnCanClatter(ulong ratClientId)
+        {
+            SRRole rat = null;
+            foreach (SRRole role in FindObjectsOfType<SRRole>())
+            {
+                if (role != null && role.IsRat && role.OwnerClientId == ratClientId) { rat = role; break; }
+            }
+            if (rat == null) return;
+
+            _squeakerId = ratClientId;
+            _squeakPos = rat.transform.position;
+            _squeakAt = Time.time;
+            _squeakFrom = "CANS  ·  " + rat.RoleLabel.ToUpperInvariant();
+        }
+
         /// <summary>每帧重建：吱的那只（实时位置）+ 自己（实时位置）。</summary>
         private void BuildSqueakBlips(SRRole me)
         {
@@ -1636,8 +1668,21 @@ namespace StrayRat
                 Text(w * 0.5f, h * 0.548f, "MOST CHEESE: " + best, Mathf.RoundToInt(24f * k), Accent);
             }
 
-            float left = Mathf.Max(0f, game.RestartSeconds - (Time.time - _roundEndAt));
-            Text(w * 0.5f, h * 0.605f, left.ToString("F1") + " seconds to restart", Mathf.RoundToInt(24f * k), InkDim);
+            // 不再自动重开：任何一名玩家点 CONTINUE，所有人一起进下一回合。
+            // 刚结束的 ContinueDelay 秒里按钮是灰的：那一刻猫 / 老鼠可能正在点左键。
+            var btn = new Rect(w * 0.5f - w * 0.09f, h * 0.595f, w * 0.18f, h * 0.056f);
+            bool ready = Time.time - _roundEndAt >= game.ContinueDelay;
+            if (ready)
+            {
+                if (Block(btn, "CONTINUE", Mathf.RoundToInt(28f * k))) game.RequestContinue();
+            }
+            else
+            {
+                GUI.color = new Color(BtnFill.r, BtnFill.g, BtnFill.b, 0.45f);
+                GUI.DrawTexture(btn, Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.Label(btn, "CONTINUE", Style(Mathf.RoundToInt(28f * k), new Color(0.97f, 0.95f, 0.89f, 0.5f), TextAnchor.MiddleCenter));
+            }
         }
 
         // ── 世界对象缓存 ───────────────────────────────────────────────
