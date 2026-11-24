@@ -1,0 +1,17 @@
+@font-face { font-family: "Kindly"; src: url("KindlyCrunch.otf") format("opentype"); font-display: swap; }
+:root { --bg: #0b0a08; --panel: rgba(255,255,255,.04); --ink: #f3efe4; --dim: #a59d8a; --accent: #f2c14e; --btn: #d9712b; --btn-hot: #ef8a3f; --danger: #ff6b4d; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.kindly { font-family: "Kindly", system-ui, sans-serif; }
+button, .btn { font: inherit; font-family: "Kindly", system-ui, sans-serif; letter-spacing: .06em; border: 0; cursor: pointer;
+  background: var(--btn); color: #fff8ea; padding: .7em 1.4em; font-size: 1.15rem; text-decoration: none; display: inline-block; }
+button:hover, .btn:hover { background: var(--btn-hot); }
+button:disabled { opacity: .45; cursor: default; background: var(--btn); }
+button.ghost { background: transparent; color: var(--dim); border: 1px solid #3a3428; font-size: .9rem; padding: .45em .9em; }
+button.ghost:hover { color: var(--ink); border-color: var(--dim); }
+input { font: inherit; font-family: "Kindly", system-ui, sans-serif; font-size: 1.6rem; letter-spacing: .35em; text-transform: uppercase;
+  width: 7.2em; padding: .35em .5em; background: #16140f; color: var(--accent); border: 1px solid #3a3428; text-align: center; outline: none; }
+input:focus { border-color: var(--accent); }
+.msg { min-height: 1.4em; color: var(--dim); font-size: .95rem; }
+.msg.err { color: var(--danger); }
+.warn { background: #3b2a12; border-left: 3px solid var(--accent); padding: .7em 1em; color: var(--ink); font-size: .95rem; }

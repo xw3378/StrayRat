@@ -62,6 +62,8 @@ namespace StrayRat.EditorTools
             PlayerSettings.WebGL.decompressionFallback = true;
             PlayerSettings.WebGL.linkerTarget = WebGLLinkerTarget.Wasm;
             PlayerSettings.runInBackground = true;
+            // 铺满窗口的网页模板（Assets/WebGLTemplates/StrayRat）：web/server.js 的 /play 页把它放进 iframe。
+            PlayerSettings.WebGL.template = "PROJECT:StrayRat";
 
             var options = new BuildPlayerOptions
             {

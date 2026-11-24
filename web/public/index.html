@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stray Rat — play on your network</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    main { max-width: 760px; margin: 0 auto; padding: 7vh 24px 48px; }
+    h1 { font-family: "Kindly", system-ui, sans-serif; color: var(--accent); font-weight: normal; font-size: clamp(2.6rem, 8vw, 4.6rem);
+         letter-spacing: .32em; margin: 0 0 .1em; }
+    .tag { color: var(--accent); opacity: .8; margin: 0 0 2.2em; font-family: "Kindly", system-ui, sans-serif; letter-spacing: .05em; }
+    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 640px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border-top: 2px solid var(--accent); padding: 22px 22px 18px; display: flex; flex-direction: column; gap: 14px; }
+    .card h2 { margin: 0; font-family: "Kindly", system-ui, sans-serif; font-weight: normal; letter-spacing: .12em; font-size: 1.35rem; }
+    .card p { margin: 0; color: var(--dim); font-size: .95rem; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .foot { margin-top: 2.4em; color: var(--dim); font-size: .9rem; }
+    .foot b { color: var(--ink); font-weight: 600; }
+    #warn { margin-bottom: 1.6em; display: none; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>STRAY RAT</h1>
+  <p class="tag">a residential block, after dark · 3 players on one network</p>
+
+  <div id="warn" class="warn"></div>
+
+  <div class="cards">
+    <section class="card">
+      <h2>HOST A GAME</h2>
+      <p>You play Rat A. You get a room code to give the other two players.</p>
+      <div class="row"><button id="host">HOST</button></div>
+      <div class="msg" id="hostMsg"></div>
+    </section>
+
+    <section class="card">
+      <h2>JOIN A GAME</h2>
+      <p>Type the code shown at the top of the host's screen.</p>
+      <form class="row" id="joinForm" autocomplete="off">
+        <input id="code" maxlength="4" placeholder="CODE" aria-label="Room code" spellcheck="false">
+        <button id="join" type="submit">JOIN</button>
+      </form>
+      <div class="msg" id="joinMsg"></div>
+    </section>
+  </div>
+
+  <p class="foot">
+    Everyone must be on the <b>same Wi-Fi or network</b> as the computer running the server.
+    Use a laptop or desktop with a keyboard and mouse. Chrome or Edge work best.
+  </p>
+</main>
+
+<script>
+  // No 0/O, 1/I/L, so codes are easy to read out loud.
+  const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+  function randomCode() {
+    let s = "";
+    const r = new Uint32Array(4);
+    crypto.getRandomValues(r);
+    for (const n of r) s += LETTERS[n % LETTERS.length];
+    return s;
+  }
+
+  async function room(code) {
+    const res = await fetch("/api/room?c=" + encodeURIComponent(code), { cache: "no-store" });
+    return res.json();
+  }
+
+  function say(el, text, err) {
+    el.textContent = text;
+    el.classList.toggle("err", !!err);
+  }
+
+  // The game build has to exist before anyone can play.
+  fetch("/api/info", { cache: "no-store" }).then(r => r.json()).then(info => {
+    if (!info.gameBuilt) {
+      const w = document.getElementById("warn");
+      w.innerHTML = "The web build hasn't been made yet. In Tuanjie, run <b>Stray Rat → Build Web (WebGL)</b>, then reload this page.";
+      w.style.display = "block";
+    }
+  }).catch(() => {});
+
+  document.getElementById("host").addEventListener("click", async () => {
+    const msg = document.getElementById("hostMsg");
+    say(msg, "Making a room…");
+    try {
+      for (let i = 0; i < 20; i++) {
+        const code = randomCode();
+        const res = await fetch("/api/reserve?c=" + code, { method: "POST", cache: "no-store" });
+        if ((await res.json()).ok) {
+          location.href = "/play?room=" + code + "&role=host";
+          return;
+        }
+      }
+      say(msg, "Couldn't make a room. Try again.", true);
+    } catch (e) {
+      say(msg, "Can't reach the server. Is start-lan.bat still running?", true);
+    }
+  });
+
+  const codeInput = document.getElementById("code");
+  codeInput.addEventListener("input", () => {
+    codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  });
+
+  document.getElementById("joinForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const msg = document.getElementById("joinMsg");
+    const code = codeInput.value.trim().toUpperCase();
+    if (code.length !== 4) { say(msg, "Room codes are 4 characters.", true); return; }
+    say(msg, "Looking for room " + code + "…");
+    try {
+      const r = await room(code);
+      if (!r.exists) { say(msg, "No game with code " + code + ". Check the code, or ask the host to open theirs first.", true); return; }
+      if (r.full) { say(msg, "Room " + code + " already has 3 players.", true); return; }
+      location.href = "/play?room=" + code;
+    } catch (e) {
+      say(msg, "Can't reach the server. Is start-lan.bat still running?", true);
+    }
+  });
+
+  // Invite links look like  http://<host-ip>:8080/?join=ABCD
+  const pre = new URLSearchParams(location.search).get("join");
+  if (pre) {
+    codeInput.value = pre.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
+    document.getElementById("joinForm").requestSubmit();
+  }
+</script>
+</body>
+</html>

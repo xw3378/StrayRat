@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stray Rat</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    html, body { overflow: hidden; }
+    body { display: flex; flex-direction: column; }
+    #bar { flex: 0 0 auto; display: flex; align-items: center; gap: 18px; padding: 6px 14px; background: #14120d;
+           border-bottom: 1px solid #2a251c; font-size: .9rem; color: var(--dim); white-space: nowrap; overflow: hidden; }
+    #bar .code { font-family: "Kindly", system-ui, sans-serif; color: var(--accent); font-size: 1.35rem; letter-spacing: .3em; }
+    #bar .link { color: var(--ink); user-select: all; overflow: hidden; text-overflow: ellipsis; }
+    #bar .grow { flex: 1; }
+    #bar .note { color: var(--accent); opacity: .85; overflow: hidden; text-overflow: ellipsis; }
+    #bar a { color: var(--dim); }
+    #bar a:hover { color: var(--ink); }
+    #bar button.ghost { padding: .25em .8em; }
+    iframe { flex: 1 1 auto; width: 100%; border: 0; display: block; background: #0b0a08; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <span>ROOM <span class="code" id="code">----</span></span>
+    <span id="invite" style="display:none">Invite: <span class="link" id="link"></span></span>
+    <button class="ghost" id="copy" style="display:none">Copy link</button>
+    <span class="note" id="note"></span>
+    <span class="grow"></span>
+    <a href="/" id="leave">Leave</a>
+  </div>
+  <iframe id="game" allow="fullscreen; autoplay" title="Stray Rat"></iframe>
+
+<script>
+  const q = new URLSearchParams(location.search);
+  const code = (q.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const host = q.get("role") === "host";
+  if (!code) location.replace("/");
+
+  document.getElementById("code").textContent = code;
+  document.title = "Stray Rat · " + code;
+
+  // Room code + role go to the game through its URL; SRSessionBootstrap reads them and connects to /ws on this server.
+  const game = document.getElementById("game");
+  game.src = "/game/index.html?room=" + encodeURIComponent(code) + (host ? "&role=host" : "");
+  game.addEventListener("load", () => game.focus());
+  document.addEventListener("pointerdown", (e) => { if (!document.getElementById("bar").contains(e.target)) game.focus(); });
+
+  const note = document.getElementById("note");
+  if (host) {
+    note.textContent = "Keep this tab in front: if the host's tab is hidden, the game pauses for everyone.";
+    // Use the computer's network address, not "localhost", so the link works on other devices.
+    fetch("/api/info", { cache: "no-store" }).then(r => r.json()).then(info => {
+      const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+      const addr = local && info.addresses.length ? info.addresses[0].address + ":" + info.port : location.host;
+      const url = "http://" + addr + "/?join=" + code;
+      document.getElementById("link").textContent = url;
+      document.getElementById("invite").style.display = "";
+      const copy = document.getElementById("copy");
+      copy.style.display = "";
+      copy.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(url); copy.textContent = "Copied"; }
+        catch (_) {
+          const r = document.createRange(); r.selectNodeContents(document.getElementById("link"));
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r); copy.textContent = "Press Ctrl+C";
+        }
+        setTimeout(() => (copy.textContent = "Copy link"), 1800);
+        game.focus();
+      });
+    }).catch(() => {});
+  } else {
+    note.textContent = "Joined room " + code + ". If the host closes their tab, the game ends.";
+  }
+
+  // Leaving the host page ends the room for everyone, so confirm first.
+  if (host) {
+    document.getElementById("leave").addEventListener("click", (e) => {
+      if (!confirm("Leave and close room " + code + " for everyone?")) e.preventDefault();
+    });
+  }
+</script>
+</body>
+</html>

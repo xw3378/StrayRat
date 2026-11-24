@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en-us">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{{ PRODUCT_NAME }}}</title>
+  <style>
+    /* Stray Rat web template: the game fills the whole window (or the iframe on /play). */
+    html, body { margin: 0; height: 100%; background: #0b0a08; overflow: hidden; }
+    #unity-canvas { width: 100%; height: 100%; display: block; background: #0b0a08; outline: none; }
+    #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+               gap: 18px; color: #f2c14e; font: 600 20px/1.2 system-ui, sans-serif; letter-spacing: .4em; }
+    #bar { width: min(320px, 60vw); height: 6px; background: #2a251c; }
+    #bar > i { display: block; height: 100%; width: 0; background: #f2c14e; transition: width .15s; }
+    #error { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px; background: #5a1d14; color: #fff;
+             font: 14px system-ui, sans-serif; display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="unity-canvas" tabindex="-1"></canvas>
+  <div id="loading"><div>STRAY RAT</div><div id="bar"><i></i></div></div>
+  <div id="error"></div>
+  <script>
+    var canvas = document.querySelector("#unity-canvas");
+    var buildUrl = "Build";
+    var config = {
+      dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+      frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+#if USE_THREADS
+      workerUrl: buildUrl + "/{{{ WORKER_FILENAME }}}",
+#endif
+#if USE_WASM
+      codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+#endif
+#if MEMORY_FILENAME
+      memoryUrl: buildUrl + "/{{{ MEMORY_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+      symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
+#endif
+      streamingAssetsUrl: "StreamingAssets",
+      companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+      productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+      productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+      showBanner: function (msg, type) {
+        if (type !== "error") { console.warn(msg); return; }
+        var e = document.querySelector("#error"); e.textContent = msg; e.style.display = "block";
+      },
+    };
+
+    var script = document.createElement("script");
+    script.src = buildUrl + "/{{{ LOADER_FILENAME }}}";
+    script.onload = function () {
+      var create = window.createUnityInstance || window.createTuanjieInstance;
+      create(canvas, config, function (p) {
+        document.querySelector("#bar > i").style.width = (100 * p) + "%";
+      }).then(function () {
+        document.querySelector("#loading").style.display = "none";
+        canvas.focus();
+      }).catch(function (message) {
+        config.showBanner(String(message), "error");
+      });
+    };
+    document.body.appendChild(script);
+    // Keyboard goes to the game as soon as the page is clicked.
+    window.addEventListener("pointerdown", function () { canvas.focus(); });
+  </script>
+</body>
+</html>

@@ -893,14 +893,29 @@ namespace StrayRat
             var open = new bool[_nCols, _nRows, 4];
             CarveMaze(_nCols, _nRows, entry, 0, open);
             int[,] dist = MazeDistances(_nCols, _nRows, entry, 0, open);
-            int gc = 0, best = -1;
-            for (int c = 0; c < _nCols; c++)
+            // 终点（奶酪放这儿）：靠后几行里路最远的那一格，但不能贴墙 ——
+            // 网格横向拉满整个店宽，最外两列的格子中心离墙面只有半格（约 0.3 米），
+            // 奶酪会一半埋进白墙 / 靠墙货架里。所以两侧的列不要，并且这一格的地面上方不能和店里原有的
+            // 墙 / 货架 / 柜台碰撞体重叠（同 HideShelvesInsideShop 的判断）。几何体每台机器都一样，结果也一样。
+            Physics.SyncTransforms();
+            int gc = -1, gr = _nRows - 1, best = -1;
+            for (int r = _nRows - 1; r >= Mathf.Max(0, _nRows - 3) && gc < 0; r--)
             {
-                if (dist[c, _nRows - 1] > best) { best = dist[c, _nRows - 1]; gc = c; }
+                for (int c = 1; c < _nCols - 1; c++)
+                {
+                    if (dist[c, r] <= best || !NoisyGoalClear(c, r)) continue;
+                    best = dist[c, r]; gc = c; gr = r;
+                }
+            }
+            if (gc < 0)
+            {
+                // 实在找不到（很窄的店）：退回中间那一列的最后一格，至少离两面墙都最远。
+                gc = _nCols / 2; gr = _nRows - 1;
+                Debug.LogWarning("[SR] 易拉罐店 #" + Store.StoreId + "：靠后几行没有不贴墙的格子，奶酪放在中间列");
             }
 
             _quiet = new bool[_nCols, _nRows];
-            int pc = gc, pr = _nRows - 1;
+            int pc = gc, pr = gr;
             _quiet[pc, pr] = true;
             while (dist[pc, pr] > 0)
             {
@@ -947,7 +962,22 @@ namespace StrayRat
                 }
             }
 
-            GoalWorld = W(_u0 + _nCw * (gc + 0.5f), 0.003f, _v0 + _nCell * (_nRows - 0.5f));
+            GoalWorld = W(_u0 + _nCw * (gc + 0.5f), 0.003f, _v0 + _nCell * (gr + 0.5f));
+        }
+
+        /// <summary>
+        /// 这一格能放奶酪吗：格子中间一块 0.6×0.35×0.6 米（比奶酪大一圈）的空间里，没有店里原有的墙 / 货架 / 柜台。
+        /// </summary>
+        private bool NoisyGoalClear(int c, int r)
+        {
+            Vector3 center = W(_u0 + _nCw * (c + 0.5f), 0.22f, _v0 + _nCell * (r + 0.5f));
+            var half = new Vector3(0.30f, 0.17f, 0.30f);
+            int n = Physics.OverlapBoxNonAlloc(center, half, OverlapBuf, Store.transform.rotation, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                if (IsShopGeometry(OverlapBuf[i])) return false;
+            }
+            return true;
         }
 
         private bool NoisyCell(Vector3 world, out int c, out int r)

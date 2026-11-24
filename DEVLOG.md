@@ -357,3 +357,12 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `SRGame`: removed `RequestSqueak` and its ServerRpc; `ServerSqueak` is public and checks `IsSpawned`. `Instance` is set again in `OnNetworkSpawn`. If it is ever empty, it looks the object up again (prefers a spawned one, at most every 0.5 s), so the cheese counter and the round-end panel no longer fail just because the static reference was cleared.
   - `SRHud`: the rat's "SNIFF READY · R / SNIFF IN x" and "SQUEAK READY · LEFT CLICK / SQUEAK IN x" are one line on a dark plate (same style as the action prompt, accent bar on the right), right-aligned to the task box's right edge on the action prompt's row. The plate matches the prompt's height, keeps a fixed width so the countdown doesn't jitter, and is always shown for rats. Ready abilities are amber; ones still cooling down are dim. The green-spill line moved up into the freed left-column slot. A one-time `[SR] HUD: SRGame …` warning is logged if the HUD can't find a spawned `SRGame` 3 s into a game, for diagnosis.
 - Result: Win/loss and verbs unchanged. Needs `CGDD/Export Trace Docs`; no scene rebuild.
+
+## Interaction 030 — Can-store cheese never spawns inside the walls
+
+- Date: 2026-11-24
+- Who asked: student
+- Request: In the can (noisy floor) store puzzle, the cheese could spawn inside the visible wall border; stop that. (Also asked where the green spill is in multiplayer — answered, no change.)
+- Cause: `SRStorePuzzle.BuildNoisy` spreads its 0.6 m grid across the full shop width and put the goal (the cheese) in whichever back-row cell was farthest along the maze. That was often an outer column, whose centre is only about 0.3 m from the wall face, so the cheese sank into the white wall / wall shelving.
+- What changed: the goal now skips the two outer columns and any cell where a 0.6 × 0.35 × 0.6 m box above the floor overlaps the shop's own static geometry (walls, wall shelves, counters; same filter as `IsShopGeometry`). It searches the last three rows, back first, picking the farthest-along clear cell. The quiet path is traced from that cell. If none qualifies, it falls back to the middle column of the back row and logs a warning. Geometry is identical on every machine, so every machine builds the same path.
+- Result: Win/loss and verbs unchanged. No scene rebuild needed.
