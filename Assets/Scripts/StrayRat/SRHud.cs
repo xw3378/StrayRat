@@ -813,7 +813,8 @@ namespace StrayRat
         {
             if (me == null || !me.IsGhost) return;
 
-            GUI.color = new Color(0.92f, 0.96f, 1f, 0.16f);
+            // 比原来淡 30%（整层 0.16 → 0.112，四周白边 0.10 → 0.07）。
+            GUI.color = new Color(0.92f, 0.96f, 1f, 0.112f);
             GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
 
             // 一圈渐淡的白边：每一层往里收一点、更透明一点。
@@ -821,7 +822,7 @@ namespace StrayRat
             float band = Mathf.Min(w, h) * 0.035f;
             for (int i = 0; i < layers; i++)
             {
-                float a = 0.10f * (1f - i / (float)layers);
+                float a = 0.07f * (1f - i / (float)layers);
                 float inset = band * i;
                 GUI.color = new Color(0.95f, 0.97f, 1f, a);
                 GUI.DrawTexture(new Rect(inset, inset, w - inset * 2f, band), Texture2D.whiteTexture);
@@ -844,14 +845,31 @@ namespace StrayRat
                 return;
             }
 
-            if (!_chatOpen && Input.GetKeyDown(KeyCode.T))
-            {
-                _chatOpen = true;
-                _chatText = string.Empty;
-                _focusChat = true;
-            }
-
+            // 打开 / 发送 / 关闭的按键在 Update 里处理（HandleChatKeys），这里只画输入框。
             if (!_chatOpen) return;
+
+            // Enter / Esc 必须在 TextField 之前看：输入框拿到焦点后会把这两个键吃掉，后面就再也收不到了。
+            Event e = Event.current;
+            if (e.type == EventType.KeyDown)
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter || e.character == '\n')
+                {
+                    SubmitChat();
+                    e.Use();
+                    return;
+                }
+                if (e.keyCode == KeyCode.Escape)
+                {
+                    CloseChat();
+                    e.Use();
+                    return;
+                }
+                // 打开输入框的那一下 T 不要变成输入框里的第一个字。
+                if (Time.frameCount == _chatOpenedFrame && (e.character == 't' || e.character == 'T' || e.keyCode == KeyCode.T))
+                {
+                    e.Use();
+                }
+            }
 
             var rect = new Rect(w * 0.5f - 320f * k, h - 128f * k, 640f * k, 44f * k);
 
@@ -877,25 +895,62 @@ namespace StrayRat
 
             Text(rect.x, rect.y - 26f * k, "TELL THE LIVING RAT WHAT YOU SEE  ·  ENTER TO SEND  ·  ESC TO CLOSE",
                 Mathf.RoundToInt(18f * k), InkDim, TextAnchor.UpperLeft);
+        }
 
-            Event e = Event.current;
-            if (e.type != EventType.KeyDown) return;
+        private int _chatOpenedFrame = -1;
+        private int _chatClosedFrame = -1;
 
-            if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+        /// <summary>
+        /// 每帧：鬼魂按 T 打开输入框；Enter 发送、Esc 关闭（OnGUI 里也会处理，这里是保险：
+        /// 有的平台 / 网页版里输入框拿着焦点时 OnGUI 收不到这两个键）。
+        /// </summary>
+        private void Update()
+        {
+            SRRole me = LocalRole();
+            bool canTalk = me != null && me.IsGhost;
+            if (!canTalk)
             {
-                SRGame game = SRGame.Instance;
-                if (game != null && !string.IsNullOrEmpty(_chatText)) game.SubmitGhostMessage(_chatText);
+                if (_chatOpen) CloseChat();
+                return;
+            }
 
-                _chatText = string.Empty;
-                _chatOpen = false;
-                e.Use();
-            }
-            else if (e.keyCode == KeyCode.Escape)
+            if (!_chatOpen)
             {
-                _chatText = string.Empty;
-                _chatOpen = false;
-                e.Use();
+                // 刚按 Enter 发完的同一帧里不要马上又打开。
+                if (Input.GetKeyDown(KeyCode.T) && Time.frameCount != _chatClosedFrame)
+                {
+                    _chatOpen = true;
+                    _chatText = string.Empty;
+                    _focusChat = true;
+                    _chatOpenedFrame = Time.frameCount;
+                }
+                return;
             }
+
+            if (Time.frameCount == _chatOpenedFrame) return;
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) SubmitChat();
+            else if (Input.GetKeyDown(KeyCode.Escape)) CloseChat();
+        }
+
+        private void SubmitChat()
+        {
+            if (!_chatOpen) return;
+            string text = _chatText;
+            CloseChat();
+            if (string.IsNullOrEmpty(text) || text.Trim().Length == 0) return;
+
+            SRRole me = LocalRole();
+            SRRat rat = me != null ? me.GetComponent<SRRat>() : null;
+            if (rat != null) rat.SendGhostMessage(text);
+        }
+
+        private void CloseChat()
+        {
+            _chatOpen = false;
+            _chatText = string.Empty;
+            _focusChat = false;
+            _chatClosedFrame = Time.frameCount;
+            GUIUtility.keyboardControl = 0;
         }
 
         private void DrawChatLog(float w, float h, float k)

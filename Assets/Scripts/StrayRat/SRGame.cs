@@ -484,27 +484,17 @@ namespace StrayRat
         /// 客户端：鬼魂发一条消息。服务器会再验一次「发送者现在是不是鬼魂」——
         /// 否则活着的玩家改个客户端就能一直说话，这条规则就形同虚设。
         /// </summary>
-        public void SubmitGhostMessage(string text)
+        /// <summary>
+        /// 服务器：鬼魂发来一句话（请求走鬼魂自己的 SRRat ServerRpc，见 SRRat.SendGhostMessage）。
+        /// 校验是不是鬼魂、裁剪长度，再广播给所有人。
+        /// </summary>
+        public void ServerGhostMessage(ulong senderId, string text)
         {
-            if (!IsSpawned || string.IsNullOrEmpty(text)) return;
+            if (!IsServer || !IsSpawned || _ended.Value || string.IsNullOrEmpty(text)) return;
 
             text = text.Trim();
             if (text.Length == 0) return;
             if (text.Length > 90) text = text.Substring(0, 90);
-
-            if (IsServer) ServerGhostMessage(NetworkManager.LocalClientId, text);
-            else RequestGhostMessageServerRpc(text);
-        }
-
-        [ServerRpc(RequireOwnership = false)]
-        private void RequestGhostMessageServerRpc(string text, ServerRpcParams rpcParams = default)
-        {
-            ServerGhostMessage(rpcParams.Receive.SenderClientId, text);
-        }
-
-        private void ServerGhostMessage(ulong senderId, string text)
-        {
-            if (!IsServer || _ended.Value) return;
 
             SRRole sender = RoleObjectOf(senderId);
             if (sender == null || !sender.IsGhost) return;   // 只有死掉的老鼠能说话
@@ -513,23 +503,10 @@ namespace StrayRat
         }
 
         /// <summary>客户端：鬼魂按下标记键，把自己最近的奶酪位置告诉活着的老鼠。</summary>
-        public void MarkNearestCheese()
+        /// <summary>服务器：鬼魂按 Q 报点（请求走鬼魂自己的 SRRat ServerRpc）。</summary>
+        public void ServerMarkNearestCheese(ulong senderId)
         {
-            if (!IsSpawned) return;
-
-            if (IsServer) ServerMarkNearestCheese(NetworkManager.LocalClientId);
-            else RequestMarkServerRpc();
-        }
-
-        [ServerRpc(RequireOwnership = false)]
-        private void RequestMarkServerRpc(ServerRpcParams rpcParams = default)
-        {
-            ServerMarkNearestCheese(rpcParams.Receive.SenderClientId);
-        }
-
-        private void ServerMarkNearestCheese(ulong senderId)
-        {
-            if (!IsServer || _ended.Value) return;
+            if (!IsServer || !IsSpawned || _ended.Value) return;
 
             SRRole sender = RoleObjectOf(senderId);
             if (sender == null || !sender.IsGhost) return;

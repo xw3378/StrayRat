@@ -94,6 +94,15 @@ namespace StrayRat
             if (!IsOwner) return;
             if (_role == null || !_role.IsRat) return;
 
+            // 鬼魂正在打字：字母键是在打字，不是 E 拉杆 / R 嗅 / F 倒黏液 / Q 报点。
+            SRHud typingHud = SRHud.Instance;
+            if (typingHud != null && typingHud.ChatOpen)
+            {
+                ReportFootsteps();
+                UpdateScent();
+                return;
+            }
+
             if (Input.GetKeyDown(KeyCode.E)) TryContext();
             if (Input.GetKeyDown(KeyCode.R)) TrySmell();
             if (Input.GetMouseButtonDown(0)) TrySqueak();
@@ -103,11 +112,7 @@ namespace StrayRat
 
             // 鬼魂专属：把最近的奶酪位置报给还活着的那只老鼠（服务器负责找、负责转发）。
             // 活着的老鼠按 Q 没有任何效果 —— 侦察是死掉才换来的能力。
-            if (_role.IsGhost && Input.GetKeyDown(KeyCode.Q))
-            {
-                SRGame game = SRGame.Instance;
-                if (game != null) game.MarkNearestCheese();
-            }
+            if (_role.IsGhost && Input.GetKeyDown(KeyCode.Q) && IsSpawned) RequestMarkServerRpc();
 
             ReportFootsteps();
             UpdateScent();
@@ -406,6 +411,35 @@ namespace StrayRat
         }
 
         public float SqueakCooldownSeconds => squeakCooldown;
+
+        // ── 鬼魂：聊天（T）和报点（Q） ───────────────────────────────────
+        // 和吱声一样走自己（玩家对象）的 ServerRpc，不借 SRGame 场景对象：加入的客户端那边它没就绪时消息会丢。
+
+        /// <summary>本机鬼魂发一句话（HUD 的输入框按 Enter 时调用）。</summary>
+        public void SendGhostMessage(string text)
+        {
+            if (!IsOwner || !IsSpawned || string.IsNullOrEmpty(text)) return;
+            text = text.Trim();
+            if (text.Length == 0) return;
+            if (text.Length > 90) text = text.Substring(0, 90);
+            RequestGhostMessageServerRpc(text);
+        }
+
+        [ServerRpc]
+        private void RequestGhostMessageServerRpc(string text, ServerRpcParams rpcParams = default)
+        {
+            SRGame game = SRGame.Instance;
+            if (game == null) { Debug.LogWarning("[SR] 鬼魂聊天：服务器上找不到 SRGame"); return; }
+            game.ServerGhostMessage(OwnerClientId, text);
+        }
+
+        [ServerRpc]
+        private void RequestMarkServerRpc(ServerRpcParams rpcParams = default)
+        {
+            SRGame game = SRGame.Instance;
+            if (game == null) { Debug.LogWarning("[SR] 鬼魂报点：服务器上找不到 SRGame"); return; }
+            game.ServerMarkNearestCheese(OwnerClientId);
+        }
 
         // ── R：气味线，只在自己屏幕上 ───────────────────────────────────
         // 叼着奶酪：黄色指向奶酪窝；没叼：指向最近一块能捡的奶酪。

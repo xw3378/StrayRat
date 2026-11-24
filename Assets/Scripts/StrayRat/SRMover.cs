@@ -186,8 +186,12 @@ namespace StrayRat
         {
             if (!IsOwner) return;
 
-            float h = Input.GetAxisRaw("Horizontal");
-            float v = Input.GetAxisRaw("Vertical");
+            // 鬼魂在打字：WASD 是字母，不是走路。
+            SRHud hud = SRHud.Instance;
+            bool typing = hud != null && hud.ChatOpen;
+
+            float h = typing ? 0f : Input.GetAxisRaw("Horizontal");
+            float v = typing ? 0f : Input.GetAxisRaw("Vertical");
 
             Vector3 move = transform.right * h + transform.forward * v;
             if (move.sqrMagnitude > 1f) move.Normalize();
@@ -223,7 +227,7 @@ namespace StrayRat
             }
 
             // 冲刺：只上报「想不想」，真正的判定在 SRRole 的服务器分支里。
-            bool wantSprint = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            bool wantSprint = !typing && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
             if (wantSprint != _lastSprint)
             {
                 _lastSprint = wantSprint;

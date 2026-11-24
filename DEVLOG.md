@@ -366,3 +366,16 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Cause: `SRStorePuzzle.BuildNoisy` spreads its 0.6 m grid across the full shop width and put the goal (the cheese) in whichever back-row cell was farthest along the maze. That was often an outer column, whose centre is only about 0.3 m from the wall face, so the cheese sank into the white wall / wall shelving.
 - What changed: the goal now skips the two outer columns and any cell where a 0.6 × 0.35 × 0.6 m box above the floor overlaps the shop's own static geometry (walls, wall shelves, counters; same filter as `IsShopGeometry`). It searches the last three rows, back first, picking the farthest-along clear cell. The quiet path is traced from that cell. If none qualifies, it falls back to the middle column of the back row and logs a warning. Geometry is identical on every machine, so every machine builds the same path.
 - Result: Win/loss and verbs unchanged. No scene rebuild needed.
+
+## Interaction 031 — Ghost chat works (Enter / Esc, reaches everyone), lighter ghost haze
+
+- Date: 2026-11-24
+- Who asked: student
+- Request: In multiplayer, the ghost rat's white haze is too strong; make it 30% weaker. Ghost chat didn't work: Enter didn't send, Esc didn't close, and messages never appeared on other players' screens.
+- Cause: `SRHud.DrawChatInput` checked for Enter / Esc after drawing the `GUI.TextField`. Once the field has keyboard focus it swallows those keys, so the check never saw them and nothing was ever sent. The send (and the ghost's Q mark) also went through ServerRpcs on the `SRGame` scene object, the same route that dropped Rat B's squeak.
+- What changed:
+  - `SRHud`: Enter / Esc are handled before the text field. A new `Update` handles opening with T and also catches Enter / Esc with `Input.GetKeyDown` as a fallback (e.g. in the web build). The T that opens the box is no longer typed into it, and closing clears keyboard focus. The haze over a ghost's screen is 30% lighter: full-screen layer 0.16 → 0.112, edge band 0.10 → 0.07.
+  - `SRRat`: `SendGhostMessage` → `RequestGhostMessageServerRpc` and Q → `RequestMarkServerRpc` on the ghost's own player object, which call `SRGame.ServerGhostMessage` / `ServerMarkNearestCheese` on the server (still checked: sender must be a ghost; text trimmed to 90 characters). While the chat box is open, E / R / F / Q / left click do nothing.
+  - `SRMover`: while the chat box is open, WASD and Shift don't move or sprint the ghost.
+  - `SRGame`: removed `SubmitGhostMessage`, `MarkNearestCheese` and their SRGame-side ServerRpcs.
+- Result: Win/loss and verbs unchanged. No scene rebuild needed; rebuild the web build to test in the browser.
