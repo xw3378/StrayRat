@@ -1,6 +1,6 @@
 // @role 全部界面：标题页、进局后的状态条、鬼魂聊天与报点、回合计分板。
 //       视觉照 GameTwo 的标题页复刻：Kindly Crunch 手写体、黄字、橙色按钮、暗色遮罩。
-//       交互提示（E 下井 / 存奶酪 / 吃……）是顶部任务框下面单独的一块暗底提示，鬼魂报点再排在它下面（刚出现时闪三下）；聊天仍在左下、刚到时闪三下；
+//       交互提示（E 下井 / 存奶酪 / 吃……）是顶部任务框下面单独的一块暗底提示（左对齐），同一行右侧是老鼠的嗅 / 吱冷却（右对齐，一直显示），鬼魂报点再排在它下面（刚出现时闪三下）；聊天仍在左下、刚到时闪三下；
 //       老鼠吱一声时右下角弹出原来那种街区小地图：所有人都能看到吱的那只老鼠（实时位置），外加自己的位置；停 2 秒、闪一下就消失。
 // @calls SRGame SRRole SRRat SRCat SRMover SRSpill NetBootstrap
 // @tune UiScale:float:0.6-2:整体界面缩放（1 为 1080p 基准）
@@ -572,6 +572,7 @@ namespace StrayRat
             SRGame game = SRGame.Instance;
             SRRole me = LocalRole();
             NetworkManager manager = NetworkManager.Singleton;
+            WarnIfGameMissing(game, me);
 
             // 自己变成鬼魂：第一人称看不到自己的身体，所以整个画面蒙一层很淡的白雾，
             // 四周再压一圈稍浓的白边。先画它，其余界面文字都盖在上面。
@@ -636,30 +637,11 @@ namespace StrayRat
                 }
                 else if (me.IsRat)
                 {
-                    var ratComp = me.GetComponent<SRRat>();
-                    if (ratComp != null)
-                    {
-                        float sn = ratComp.SmellCooldownRemaining;
-                        float sq = ratComp.SqueakCooldownRemaining;
-                        string sniffLine = sn > 0f ? "SNIFF IN " + sn.ToString("F1") : "SNIFF READY  ·  R";
-                        string squeakLine = sq > 0f ? "SQUEAK IN " + sq.ToString("F1") : "SQUEAK READY  ·  LEFT CLICK";
-
-                        // 两行垫一块半透明黑底（比任务框的 0.58 淡）：街上很亮时细字也读得清。
-                        GUIStyle st = Style(tiny, InkDim, TextAnchor.UpperLeft);
-                        float tw = Mathf.Max(st.CalcSize(new GUIContent(sniffLine)).x, st.CalcSize(new GUIContent(squeakLine)).x);
-                        float padX = 10f * k, padY = 4f * k;
-                        GUI.color = new Color(0f, 0f, 0f, 0.38f);
-                        GUI.DrawTexture(new Rect(x - padX, barY + 46f * k - padY, tw + padX * 2f, 52f * k + padY * 2f), Texture2D.whiteTexture);
-                        GUI.color = Color.white;
-
-                        Text(x, barY + 46f * k, sniffLine, tiny, InkDim, TextAnchor.UpperLeft);
-                        Text(x, barY + 72f * k, squeakLine, tiny, InkDim, TextAnchor.UpperLeft);
-                    }
-
+                    // 嗅 / 吱的冷却不在左栏了：挪到顶部交互提示那一行的右侧（见 DrawAbilityRow）。
                     // 手里有绿黏液：左栏多一行，提醒随时能按 F。
                     if (me.HasSpill)
                     {
-                        Text(x, barY + 108f * k, "GREEN SPILL  ·  PRESS F", tiny, SRSpill.SpillGreen, TextAnchor.UpperLeft);
+                        Text(x, barY + 46f * k, "GREEN SPILL  ·  PRESS F", tiny, SRSpill.SpillGreen, TextAnchor.UpperLeft);
                     }
                 }
             }
@@ -673,12 +655,18 @@ namespace StrayRat
             DrawSewerPrompts(me, w, h, k);
 
             // 交互提示单独一块，放在顶部任务框（h*0.035 起、高 92k）正下方；鬼魂报点再往下排。
+            // 同一行：左边是交互提示（和任务框左边对齐），右边是嗅 / 吱的冷却（和任务框右边对齐）。
+            // 冷却那块一直在（老鼠才有），没有交互提示时也不跳位置。
             float under = h * 0.035f + 92f * k + 16f * k;
-            if (!string.IsNullOrEmpty(_promptText))
             {
-                // 左边和任务框对齐（任务框宽 cw、居中，见 DrawGuide）。
                 float cw = Mathf.Min(w * 0.62f, 980f * k);
-                under += DrawPromptPlate((w - cw) * 0.5f, under, _promptText, _promptSize, _promptColor, null, k) + 10f * k;
+                float rowH = 0f;
+                if (!string.IsNullOrEmpty(_promptText))
+                {
+                    rowH = DrawPromptPlate((w - cw) * 0.5f, under, _promptText, _promptSize, _promptColor, null, k);
+                }
+                rowH = Mathf.Max(rowH, DrawAbilityRow(me, (w + cw) * 0.5f, under, rowH, k));
+                if (rowH > 0f) under += rowH + 10f * k;
             }
             DrawGhostMark(me, w, h, k, under);
             DrawSqueakMap(me, w, h, k);
@@ -984,6 +972,50 @@ namespace StrayRat
             if (hsz.y > 0f) Text(left + px, top + py + sz.y + 4f * k, hint, hintSize, InkDim, TextAnchor.UpperLeft);
 
             return plate.height;
+        }
+
+        /// <summary>
+        /// 老鼠的嗅 / 吱冷却：一行、右对齐到任务框右边，和左边的交互提示在同一行。
+        /// 有交互提示时高度跟它一样（matchHeight），文字竖直居中。准备好的那一半用琥珀色，冷却中的用暗色。
+        /// 宽度按「最长的写法」固定，倒计时跳数字时这块不会左右抖。返回高度（不是老鼠就返回 0，什么都不画）。
+        /// </summary>
+        private float DrawAbilityRow(SRRole me, float right, float top, float matchHeight, float k)
+        {
+            if (me == null || !me.HasRole || !me.IsRat) return 0f;
+            var rat = me.GetComponent<SRRat>();
+            if (rat == null) return 0f;
+
+            const string SniffReady = "SNIFF READY  ·  R";
+            const string SqueakReady = "SQUEAK READY  ·  LEFT CLICK";
+
+            float sn = rat.SmellCooldownRemaining;
+            float sq = rat.SqueakCooldownRemaining;
+            string sniff = sn > 0f ? "SNIFF IN " + sn.ToString("F1") : SniffReady;
+            string squeak = sq > 0f ? "SQUEAK IN " + sq.ToString("F1") : SqueakReady;
+
+            int size = Mathf.RoundToInt(20f * k);
+            GUIStyle st = Style(size, InkDim, TextAnchor.UpperLeft);
+            float sniffW = Mathf.Max(st.CalcSize(new GUIContent(SniffReady)).x, st.CalcSize(new GUIContent("SNIFF IN 00.0")).x);
+            float squeakW = Mathf.Max(st.CalcSize(new GUIContent(SqueakReady)).x, st.CalcSize(new GUIContent("SQUEAK IN 00.0")).x);
+            float textH = st.CalcSize(new GUIContent(SqueakReady)).y;
+
+            float px = 20f * k, py = 7f * k, gap = 30f * k;
+            float plateW = sniffW + gap + squeakW + px * 2f;
+            float plateH = Mathf.Max(matchHeight, textH + py * 2f);
+            var plate = new Rect(right - plateW, top, plateW, plateH);
+
+            // 和交互提示同一种暗底；强调线画在右边，跟左边那块对称。
+            GUI.color = new Color(0.03f, 0.03f, 0.025f, 0.60f);
+            GUI.DrawTexture(plate, Texture2D.whiteTexture);
+            GUI.color = new Color(InkDim.r, InkDim.g, InkDim.b, 0.70f);
+            float bar = Mathf.Max(3f, 3f * k);
+            GUI.DrawTexture(new Rect(plate.xMax - bar, plate.y, bar, plate.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            float ty = top + (plateH - textH) * 0.5f;
+            Text(plate.xMax - px, ty, squeak, size, sq > 0f ? InkDim : Accent, TextAnchor.UpperRight);
+            Text(plate.xMax - px - squeakW - gap, ty, sniff, size, sn > 0f ? InkDim : Accent, TextAnchor.UpperRight);
+            return plateH;
         }
 
         private void DrawSewerPrompts(SRRole me, float w, float h, float k)
@@ -1683,6 +1715,25 @@ namespace StrayRat
                 GUI.color = Color.white;
                 GUI.Label(btn, "CONTINUE", Style(Mathf.RoundToInt(28f * k), new Color(0.97f, 0.95f, 0.89f, 0.5f), TextAnchor.MiddleCenter));
             }
+        }
+
+        // 联机测试时奶酪计数、结算面板都靠 SRGame。拿不到（或没 spawn）时记一条警告，只记一次，方便查 Player.log / Console。
+        private bool _warnedGameMissing;
+        private float _inGameSince = -1f;
+
+        private void WarnIfGameMissing(SRGame game, SRRole me)
+        {
+            if (_inGameSince < 0f) _inGameSince = Time.time;
+            if (_warnedGameMissing || Time.time - _inGameSince < 3f) return;
+            if (game != null && game.IsSpawned) return;
+
+            _warnedGameMissing = true;
+            var nm = NetworkManager.Singleton;
+            Debug.LogWarning("[SR] HUD: SRGame " + (game == null ? "找不到" : "存在但没 spawn") +
+                             "  isServer=" + (nm != null && nm.IsServer) +
+                             "  localClientId=" + (nm != null ? nm.LocalClientId.ToString() : "-") +
+                             "  role=" + (me != null ? me.RoleLabel : "-") +
+                             "  SRGame 数量=" + FindObjectsOfType<SRGame>().Length);
         }
 
         // ── 世界对象缓存 ───────────────────────────────────────────────

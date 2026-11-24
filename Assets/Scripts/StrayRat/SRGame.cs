@@ -169,7 +169,32 @@ namespace StrayRat
         private PlayerSpawnPoint[] _spawns;
         private float _startedAt;
 
-        public static SRGame Instance { get; private set; }
+        private static SRGame _instance;
+        private static float _nextLookup;
+
+        /// <summary>
+        /// 场景里那一个 SRGame。Awake 先记下；联网生成时再记一次（优先用真正 spawn 了的那个）。
+        /// 万一被清空（掉线重进、换场景的先后顺序），每 0.5 秒自己找一次，HUD / 吱声不会因此整块失效。
+        /// </summary>
+        public static SRGame Instance
+        {
+            get
+            {
+                if (_instance != null) return _instance;
+                if (Time.unscaledTime < _nextLookup) return null;
+                _nextLookup = Time.unscaledTime + 0.5f;
+                SRGame fallback = null;
+                foreach (SRGame g in FindObjectsOfType<SRGame>())
+                {
+                    if (g == null) continue;
+                    if (g.IsSpawned) { _instance = g; return g; }
+                    if (fallback == null) fallback = g;
+                }
+                _instance = fallback;
+                return _instance;
+            }
+            private set => _instance = value;
+        }
 
         public int ScoreA => _scoreA.Value;
         public int ScoreB => _scoreB.Value;
@@ -195,6 +220,8 @@ namespace StrayRat
 
         public override void OnNetworkSpawn()
         {
+            Instance = this;
+
             // 拉杆摆法每台机器都要跟：服务器判距离用它，客户端画面也用它。
             _leversApart.OnValueChanged += HandleLeversApartChanged;
             ApplyLeverLayout(_leversApart.Value);
@@ -767,23 +794,14 @@ namespace StrayRat
         }
 
         // ── 吱一声（左键）：雷达 ───────────────────────────────────────
-        /// <summary>客户端：本机老鼠吱一声。服务器校验是不是老鼠、冷却到没到，再广播给所有人。</summary>
-        public void RequestSqueak()
+        /// <summary>
+        /// 服务器：某只老鼠吱了一声。请求走的是老鼠自己的 SRRat ServerRpc（玩家对象一定在同步），
+        /// 不再借 SRGame 这个场景对象发 —— 加入的客户端（Rat B）那边它要是没就绪，吱声会悄悄丢掉。
+        /// 这里校验是不是老鼠、冷却到没到，再广播给所有人。
+        /// </summary>
+        public void ServerSqueak(ulong senderId)
         {
-            if (!IsSpawned) return;
-            if (IsServer) ServerSqueak(NetworkManager.LocalClientId);
-            else RequestSqueakServerRpc();
-        }
-
-        [ServerRpc(RequireOwnership = false)]
-        private void RequestSqueakServerRpc(ServerRpcParams rpcParams = default)
-        {
-            ServerSqueak(rpcParams.Receive.SenderClientId);
-        }
-
-        private void ServerSqueak(ulong senderId)
-        {
-            if (!IsServer || _ended.Value) return;
+            if (!IsServer || !IsSpawned || _ended.Value) return;
 
             SRRole sender = RoleObjectOf(senderId);
             if (sender == null || !sender.IsRat) return;

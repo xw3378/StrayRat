@@ -346,3 +346,14 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `SRRat.ScentTarget`: carrying → stash; not carrying → nearest cheese on the ground. If the target is on the other level (surface ↔ sewer, including cheese dropped in the sewer), the trail goes to the manhole (on the surface) or ladder (in the sewer) with the shortest total route (`SRManhole.BestRoute`: walk to it + from its landing point to the target). After changing level, the next R points at the target itself.
   - Needs `Stray Rat/Build Scene (3P)` for the walls, then `CGDD/Export Trace Docs`.
 - Result: Win/loss unchanged. Eating now builds a longer sprint over the round, which rewards detours to shops and gates.
+
+## Interaction 029 — Multiplayer fixes: Rat B squeak, HUD game lookup, sniff/squeak moved next to the action prompt
+
+- Date: 2026-11-24
+- Who asked: student
+- Request: In a multiplayer test, the top-left cheese counter disappeared, Rat B couldn't squeak, and the end-of-round screen never appeared. Move the sniff/squeak text from the left column to a right-aligned line in the same row as the left-aligned action prompt. When asked, the student chose: right edge of the task box, always shown (even with no action prompt), one line. All players were on the same build, and everyone saw the bugs (host too).
+- What changed:
+  - `SRRat`: squeaking sends `RequestSqueakServerRpc` on the rat's own player object, which then calls `SRGame.ServerSqueak(OwnerClientId)` on the server. Before, the request went through the `SRGame` scene object and was silently dropped whenever the client's `SRGame.Instance` was missing or not spawned. The cooldown now starts whenever the request is sent. Squeaks are still refused after the round ends.
+  - `SRGame`: removed `RequestSqueak` and its ServerRpc; `ServerSqueak` is public and checks `IsSpawned`. `Instance` is set again in `OnNetworkSpawn`. If it is ever empty, it looks the object up again (prefers a spawned one, at most every 0.5 s), so the cheese counter and the round-end panel no longer fail just because the static reference was cleared.
+  - `SRHud`: the rat's "SNIFF READY · R / SNIFF IN x" and "SQUEAK READY · LEFT CLICK / SQUEAK IN x" are one line on a dark plate (same style as the action prompt, accent bar on the right), right-aligned to the task box's right edge on the action prompt's row. The plate matches the prompt's height, keeps a fixed width so the countdown doesn't jitter, and is always shown for rats. Ready abilities are amber; ones still cooling down are dim. The green-spill line moved up into the freed left-column slot. A one-time `[SR] HUD: SRGame …` warning is logged if the HUD can't find a spawned `SRGame` 3 s into a game, for diagnosis.
+- Result: Win/loss and verbs unchanged. Needs `CGDD/Export Trace Docs`; no scene rebuild.

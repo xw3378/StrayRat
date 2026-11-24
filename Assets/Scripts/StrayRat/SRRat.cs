@@ -382,11 +382,27 @@ namespace StrayRat
             SRHud hud = SRHud.Instance;
             if (hud != null && hud.ChatOpen) return;   // 正在打字时点一下不算吱
 
+            // 回合已经结束就不吱（结算面板上左键是 CONTINUE）。找不到 SRGame 也照样发，让服务器去判。
             SRGame game = SRGame.Instance;
-            if (game == null || !game.IsSpawned || game.Ended) return;
+            if (game != null && game.IsSpawned && game.Ended) return;
+            if (!IsSpawned) return;
 
             _readyAtSqueak = Time.time + squeakCooldown;
-            game.RequestSqueak();
+            RequestSqueakServerRpc();
+        }
+
+        // 走自己（玩家对象）的 ServerRpc：主机上直接执行，客户端发给服务器。
+        [ServerRpc]
+        private void RequestSqueakServerRpc(ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer || _role == null || !_role.IsRat) return;
+            SRGame game = SRGame.Instance;
+            if (game == null)
+            {
+                Debug.LogWarning("[SR] 吱声：服务器上找不到 SRGame");
+                return;
+            }
+            game.ServerSqueak(OwnerClientId);
         }
 
         public float SqueakCooldownSeconds => squeakCooldown;
