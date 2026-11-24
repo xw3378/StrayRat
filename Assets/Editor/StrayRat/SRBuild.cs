@@ -68,12 +68,13 @@ namespace StrayRat.EditorTools
         private const string BuildingTexPath = "Assets/Art/Street/building 1.jpg";
         private const string ConcreteTexPath = "Assets/Art/Street/Concrete.png";
 
-        /// <summary>拉杆颜色：关 = 亮橙（还微微发光，提示「来拉我」），开 = 暗橙。InteractToggle 开局按当前状态上一次色。</summary>
-        private static readonly Color LeverOffColor = new Color(1.00f, 0.55f, 0.05f);
-        private static readonly Color LeverOnColor = new Color(0.40f, 0.16f, 0.02f);
+        /// <summary>拉杆颜色：关 = 亮紫（还发一点暖光，提示「来拉我」），开 = 暗紫。InteractToggle 开局按当前状态上一次色。</summary>
+        // 颜色取自 b5149dc「change lever colors」里在场景上手调的紫色 —— 写在这里，重建场景才不会被冲掉。
+        private static readonly Color LeverOffColor = new Color(0.79597867f, 0.20188677f, 1.00f);
+        private static readonly Color LeverOnColor = new Color(0.29693106f, 0.069668874f, 0.3886792f);
 
         /// <summary>关闭状态的微光（发光色）。只有「关」的时候亮，见 SRLeverGlow。</summary>
-        private static readonly Color LeverOffGlow = new Color(1.00f, 0.48f, 0.06f);
+        private static readonly Color LeverOffGlow = new Color(1.00f, 0.8842658f, 0.51886785f);
 
         /// <summary>
         /// 奶酪根节点离地面的高度（米）。根节点 = 奶酪的**底面**，所以这里只留 3 毫米：
