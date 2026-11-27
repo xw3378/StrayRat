@@ -68,6 +68,8 @@ namespace StrayRat
             if (!IsOwner) return;
             if (_role == null || !_role.IsCat) return;
             if (_role.Stuck) return;   // 黏在绿黏液里：扑不出去
+            SRHud hud = SRHud.Instance;
+            if (hud != null && hud.BlocksGameInput) return;   // 开局前等 READY：点 READY 按钮不算扑
 
             if (Input.GetMouseButtonDown(0) && Time.time >= _readyAt)
             {

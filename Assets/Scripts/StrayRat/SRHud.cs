@@ -2,6 +2,8 @@
 //       视觉照 GameTwo 的标题页复刻：Kindly Crunch 手写体、黄字、橙色按钮、暗色遮罩。
 //       交互提示（E 下井 / 存奶酪 / 吃……）是顶部任务框下面单独的一块暗底提示（左对齐），同一行右侧是老鼠的嗅 / 吱冷却（右对齐，一直显示），鬼魂报点再排在它下面（刚出现时闪三下）；聊天仍在左下、刚到时闪三下；
 //       老鼠吱一声时右下角弹出原来那种街区小地图：所有人都能看到吱的那只老鼠（实时位置），外加自己的位置；停 2 秒、闪一下就消失。
+//       联机每回合开始前：按角色显示操作说明 + READY 按钮和每个人的 READY 状态。刚变成鬼魂：红色闪完后弹出鬼魂操作说明，点 GOT IT 关掉。
+//       自己是鬼魂时屏幕四周一圈白色暗角（中间不再蒙白雾）。猫不显示鬼魂聊天。
 // @calls SRGame SRRole SRRat SRCat SRMover SRSpill NetBootstrap
 // @tune UiScale:float:0.6-2:整体界面缩放（1 为 1080p 基准）
 // @tune ToastSeconds:float:1-6:没有顶部任务框时（还没分到角色）屏幕中间提示条的停留时间（秒）
@@ -145,6 +147,36 @@ namespace StrayRat
         /// <summary>鬼魂的输入框开着：这时候左键 / 按键不该触发游戏操作。</summary>
         public bool ChatOpen => _chatOpen;
 
+        // 鬼魂操作说明：这一回合点过 GOT IT 就不再弹；不是鬼魂了（新回合 / 重生）就重置。
+        private bool _ghostHelpDismissed;
+
+        /// <summary>鬼魂操作说明正开着（红色「YOU WERE CAUGHT」闪完之后、点 GOT IT 之前）。</summary>
+        public bool GhostHelpOpen
+        {
+            get
+            {
+                if (_ghostHelpDismissed) return false;
+                SRRole me = LocalRole();
+                if (me == null || !me.IsGhost) return false;
+                SRGame game = SRGame.Instance;
+                if (game != null && game.Ended) return false;
+                return Time.time - _caughtAt >= GhostIntroSeconds;
+            }
+        }
+
+        /// <summary>联机开局前还在等 READY。</summary>
+        public static bool WaitingForReady
+        {
+            get
+            {
+                SRGame game = SRGame.Instance;
+                return game != null && game.IsSpawned && game.WaitingReady;
+            }
+        }
+
+        /// <summary>这时候按键 / 鼠标不该变成游戏操作：在打字、在看鬼魂说明、或者还在开局前的 READY 页。</summary>
+        public bool BlocksGameInput => _chatOpen || GhostHelpOpen || WaitingForReady;
+
         // ── 吱一声的小地图（雷达） ──
         private struct Blip
         {
@@ -266,6 +298,10 @@ namespace StrayRat
 
         public void PushChat(string senderLabel, string text)
         {
+            // 鬼魂的话只给活着的老鼠听：服务器只发给老鼠，这里再挡一道。
+            SRRole me = LocalRole();
+            if (me != null && me.IsCat) return;
+
             Chats.Add(new ChatLine
             {
                 Text = senderLabel + ": " + text,
@@ -675,7 +711,175 @@ namespace StrayRat
 
             DrawToasts(k);
             if (inLevels) DrawLevelOverlay(levels, w, h, k);
+
+            if (game != null && game.IsSpawned && game.WaitingReady) DrawReadyScreen(game, me, w, h, k);
+            else if (GhostHelpOpen) DrawGhostHelp(w, h, k);
+
             DrawRoundEnd(game, k);
+        }
+
+        // ── 操作说明：开局前（READY）和刚变成鬼魂 ─────────────────────────
+        private static readonly string[,] RatControls =
+        {
+            { "WASD", "MOVE" },
+            { "HOLD RIGHT MOUSE", "LOOK AROUND" },
+            { "SHIFT", "SPRINT  ·  USES STAMINA, EAT SNACKS TO REFILL" },
+            { "E", "PICK UP / STORE CHEESE  ·  MANHOLES  ·  LEVERS  ·  EAT" },
+            { "R", "SNIFF  ·  A SCENT TRAIL TO THE NEAREST CHEESE (OR THE NEST)" },
+            { "LEFT CLICK", "SQUEAK  ·  EVERYONE SEES WHERE YOU ARE, THE CAT TOO" },
+            { "F", "POUR GREEN SPILL (IF YOU FIND IT)  ·  THE CAT GETS STUCK" },
+        };
+
+        private static readonly string[,] CatControls =
+        {
+            { "WASD", "MOVE" },
+            { "HOLD RIGHT MOUSE", "LOOK AROUND" },
+            { "SHIFT", "SPRINT  ·  USES STAMINA" },
+            { "LEFT CLICK", "POUNCE  ·  CATCH A RAT RIGHT IN FRONT OF YOU" },
+            { "LISTEN", "FOOTSTEPS, SQUEAKS AND RATTLING CANS GIVE RATS AWAY" },
+            { "AVOID", "GREEN SPILL PUDDLES STICK YOU IN PLACE" },
+        };
+
+        private static readonly string[,] GhostControls =
+        {
+            { "T", "TEXT THE LIVING RAT  ·  ONLY THEY SEE IT" },
+            { "Q", "MARK THE NEAREST CHEESE FOR THE LIVING RAT" },
+            { "LEFT CLICK", "SQUEAK  ·  THE CAT SEES IT TOO, USE IT TO LURE THE CAT AWAY" },
+            { "R", "SNIFF FOR CHEESE" },
+            { "E", "PULL LEVERS" },
+            { "WASD", "DRIFT AROUND" },
+            { "F", "POUR GREEN SPILL (IF YOU HAVE IT)" },
+        };
+
+        /// <summary>左对齐写一行，太长就缩字号。</summary>
+        private void FitLeft(float x, float top, string text, int prefer, Color color, float maxWidth)
+        {
+            int size = Mathf.Max(8, prefer);
+            while (size > 8 && Style(size, color, TextAnchor.UpperLeft).CalcSize(new GUIContent(text)).x > maxWidth) size--;
+            Text(x, top, text, size, color, TextAnchor.UpperLeft);
+        }
+
+        /// <summary>一张按键表：按键右对齐在 split 左边（琥珀色），说明左对齐在右边。返回画完之后的 y。</summary>
+        private float DrawControlTable(string[,] rows, float left, float width, float top, float k)
+        {
+            float split = left + width * 0.34f;
+            float gap = 16f * k;
+            int size = Mathf.RoundToInt(22f * k);
+            float y = top;
+            for (int i = 0; i < rows.GetLength(0); i++)
+            {
+                Text(split - gap, y, rows[i, 0], size, Accent, TextAnchor.UpperRight);
+                FitLeft(split + gap, y, rows[i, 1], size, Ink, left + width - (split + gap));
+                y += 34f * k;
+            }
+            return y;
+        }
+
+        /// <summary>
+        /// 联机每回合开始前：自己的角色、目标、按键，下面是每个人的 READY 状态和 READY 按钮。
+        /// 在线的每个人都 READY 了服务器才开始（SRGame.ServerRefreshReady）。
+        /// </summary>
+        private void DrawReadyScreen(SRGame game, SRRole me, float w, float h, float k)
+        {
+            GUI.color = new Color(0.02f, 0.02f, 0.018f, 0.86f);
+            GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            float pw = Mathf.Min(w * 0.72f, 1040f * k);
+            float left = (w - pw) * 0.5f;
+            float cx = w * 0.5f;
+            float y = h * 0.08f;
+
+            bool hasRole = me != null && me.HasRole;
+            bool cat = hasRole && me.IsCat;
+            string title = !hasRole ? "GETTING YOUR ROLE..." : cat ? "YOU ARE THE CAT" : "YOU ARE " + me.RoleLabel.ToUpperInvariant();
+            Text(cx, y, title, Mathf.RoundToInt(58f * k), cat ? Danger : Accent);
+            y += 82f * k;
+
+            if (hasRole)
+            {
+                string goal = cat ? "CATCH BOTH RATS BEFORE THEY STORE ALL 3 CHEESES" : "FIND THE 3 CHEESES AND STORE THEM IN THE SEWER NEST";
+                string more = cat ? "RATS CAN ESCAPE DOWN THE MANHOLES  ·  YOU'RE TOO BIG TO FOLLOW"
+                                  : "IF THE CAT CATCHES YOU, YOU BECOME A GHOST  ·  BOTH RATS GHOSTS = THE CAT WINS";
+                Fit(cx, y, goal, Mathf.RoundToInt(26f * k), Ink, pw);
+                Fit(cx, y + 34f * k, more, Mathf.RoundToInt(19f * k), InkDim, pw);
+                y += 76f * k;
+                HLine(cx, y, pw, Mathf.Max(1f, 2f * k), new Color(Accent.r, Accent.g, Accent.b, 0.5f));
+                y += 22f * k;
+                y = DrawControlTable(cat ? CatControls : RatControls, left, pw, y, k);
+                y += 10f * k;
+                HLine(cx, y, pw, Mathf.Max(1f, 2f * k), new Color(Accent.r, Accent.g, Accent.b, 0.5f));
+                y += 22f * k;
+            }
+
+            // 每个人的 READY 状态：RAT A · READY    RAT B · NOT READY    CAT · READY
+            var players = new List<SRRole>();
+            foreach (SRRole role in _roles)
+            {
+                if (role != null && role.IsSpawned && role.HasRole) players.Add(role);
+            }
+            players.Sort((a, b) => a.Role.CompareTo(b.Role));
+
+            int psize = Mathf.RoundToInt(22f * k);
+            float spacing = 44f * k;
+            var parts = new List<(string text, Color color)>();
+            foreach (SRRole role in players)
+            {
+                bool ready = game.IsRoleReady(role.Role);
+                string who = role.IsCat ? "CAT" : role.RoleLabel.ToUpperInvariant();
+                if (role == me) who += " (YOU)";
+                parts.Add((who + "  ·  " + (ready ? "READY" : "NOT READY"), ready ? Accent : InkDim));
+            }
+            float total = 0f;
+            foreach (var p in parts) total += Style(psize, p.color, TextAnchor.UpperLeft).CalcSize(new GUIContent(p.text)).x;
+            total += spacing * Mathf.Max(0, parts.Count - 1);
+            float px = cx - total * 0.5f;
+            foreach (var p in parts)
+            {
+                Text(px, y, p.text, psize, p.color, TextAnchor.UpperLeft);
+                px += Style(psize, p.color, TextAnchor.UpperLeft).CalcSize(new GUIContent(p.text)).x + spacing;
+            }
+            y += 36f * k;
+            Text(cx, y, "THE ROUND STARTS WHEN EVERYONE ONLINE IS READY", Mathf.RoundToInt(18f * k), InkDim);
+            y += 40f * k;
+
+            if (!hasRole) return;
+
+            bool meReady = game.IsRoleReady(me.Role);
+            var btn = new Rect(cx - w * 0.11f, y, w * 0.22f, Mathf.Max(48f * k, h * 0.062f));
+            if (Block(btn, meReady ? "WAITING...  (CLICK TO CANCEL)" : "READY", Mathf.RoundToInt((meReady ? 22f : 30f) * k)))
+            {
+                me.SetReady(!meReady);
+            }
+        }
+
+        /// <summary>刚变成鬼魂（红色「YOU WERE CAUGHT」闪完之后）：鬼魂能做什么。点 GOT IT 关掉，这一回合不再出现。</summary>
+        private void DrawGhostHelp(float w, float h, float k)
+        {
+            GUI.color = new Color(0.02f, 0.025f, 0.03f, 0.78f);
+            GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            float pw = Mathf.Min(w * 0.72f, 1040f * k);
+            float left = (w - pw) * 0.5f;
+            float cx = w * 0.5f;
+            float y = h * 0.14f;
+
+            Text(cx, y, "YOU'RE A GHOST", Mathf.RoundToInt(58f * k), GhostTint);
+            y += 82f * k;
+            Fit(cx, y, "THE CAT CAN'T CATCH YOU NOW, BUT YOU CAN'T CARRY CHEESE", Mathf.RoundToInt(26f * k), Ink, pw);
+            string stay = _ghostEndsAt > 0f
+                ? "HELP THE LIVING RAT  ·  YOU'RE BACK IN " + Mathf.CeilToInt(Mathf.Max(0f, _ghostEndsAt - Time.time)) + "s"
+                : "HELP THE LIVING RAT  ·  YOU STAY A GHOST UNTIL THE ROUND ENDS";
+            Fit(cx, y + 34f * k, stay, Mathf.RoundToInt(19f * k), InkDim, pw);
+            y += 76f * k;
+            HLine(cx, y, pw, Mathf.Max(1f, 2f * k), new Color(GhostTint.r, GhostTint.g, GhostTint.b, 0.5f));
+            y += 22f * k;
+            y = DrawControlTable(GhostControls, left, pw, y, k);
+            y += 26f * k;
+
+            var btn = new Rect(cx - w * 0.09f, y, w * 0.18f, Mathf.Max(48f * k, h * 0.062f));
+            if (Block(btn, "GOT IT", Mathf.RoundToInt(30f * k))) _ghostHelpDismissed = true;
         }
 
         /// <summary>单人关卡：冰箱门预警 / 门开着的提示，以及过关 / 失败 / 逃出的面板。</summary>
@@ -813,16 +1017,14 @@ namespace StrayRat
         {
             if (me == null || !me.IsGhost) return;
 
-            // 比原来淡 30%（整层 0.16 → 0.112，四周白边 0.10 → 0.07）。
-            GUI.color = new Color(0.92f, 0.96f, 1f, 0.112f);
-            GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
+            // 只有四周一圈白色暗角，中间不再蒙白雾（看得清路）。
 
             // 一圈渐淡的白边：每一层往里收一点、更透明一点。
             const int layers = 6;
             float band = Mathf.Min(w, h) * 0.035f;
             for (int i = 0; i < layers; i++)
             {
-                float a = 0.07f * (1f - i / (float)layers);
+                float a = 0.10f * (1f - i / (float)layers);
                 float inset = band * i;
                 GUI.color = new Color(0.95f, 0.97f, 1f, a);
                 GUI.DrawTexture(new Rect(inset, inset, w - inset * 2f, band), Texture2D.whiteTexture);
@@ -911,11 +1113,14 @@ namespace StrayRat
             if (!canTalk)
             {
                 if (_chatOpen) CloseChat();
+                _ghostHelpDismissed = false;
                 return;
             }
 
             if (!_chatOpen)
             {
+                if (GhostHelpOpen || WaitingForReady) return;   // 说明页还开着：先点 GOT IT
+
                 // 刚按 Enter 发完的同一帧里不要马上又打开。
                 if (Input.GetKeyDown(KeyCode.T) && Time.frameCount != _chatClosedFrame)
                 {

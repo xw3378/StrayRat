@@ -1,4 +1,5 @@
 // @role 玩家角色状态：谁是猫、谁是鼠、有没有被抓、是否正在冲刺、还剩多少耐力。全部由服务器写、所有人读。
+//       鬼魂老鼠在别人屏幕上：半透明白身体 + 脚下一圈往上飘的淡蓝白光点。联机开局前的 READY 也从这里发给服务器。
 // @calls SRMover SRRat SRCat SRGame SRHud
 // @tune SprintMaxSeconds:float:1-10:猫一次冲刺最长持续时间（秒）
 // @tune RatStaminaMultiplier:float:0.3-1.5:老鼠耐力上限 = 猫的 × 这个值（0.7 = 少 30%）
@@ -245,6 +246,21 @@ namespace StrayRat
         [ServerRpc]
         private void RequestSprintServerRpc(bool wanted) => _sprintWanted = wanted;
 
+        // ── 开局前的 READY（猫和老鼠都用，所以放在 SRRole 而不是 SRRat） ──
+        /// <summary>本机玩家在操作说明页上点了 READY / 取消。</summary>
+        public void SetReady(bool ready)
+        {
+            if (!IsOwner || !IsSpawned) return;
+            SetReadyServerRpc(ready);
+        }
+
+        [ServerRpc]
+        private void SetReadyServerRpc(bool ready)
+        {
+            SRGame game = SRGame.Instance;
+            if (game != null) game.ServerSetReady(this, ready);
+        }
+
         /// <summary>服务器：开始 / 结束偷吃。</summary>
         public void ServerSetEating(bool eating)
         {
@@ -415,6 +431,8 @@ namespace StrayRat
             // 幽灵：整只变成半透明的白色，让「我现在碰不到奶酪、猫也抓不到我」在屏幕上一眼看得出。
             // 自己（第一人称）看不到自己的身体，所以自己这一侧由 HUD 盖一层白雾。
             // 只换材质、不动位置，避免破坏预制体里身体的高度。
+            // 脚下的光点只给别人看：自己是第一人称，HUD 有白色暗角。
+            SetGhostFx(!IsOwner && IsGhost);
             if (_bodyRenderer == null || IsOwner) return;
 
             if (_caught.Value)
@@ -426,6 +444,100 @@ namespace StrayRat
                 RestoreNormalMaterials();
                 _bodyRenderer.material.color = _baseColor;
             }
+        }
+
+        // ── 鬼魂脚下的光点 ───────────────────────────────────────────────
+        private ParticleSystem _ghostFx;
+        private static Material _ghostFxMat;
+
+        private void SetGhostFx(bool on)
+        {
+            if (on && _ghostFx == null) _ghostFx = CreateGhostFx();
+            if (_ghostFx == null) return;
+
+            if (on)
+            {
+                if (!_ghostFx.isPlaying) _ghostFx.Play(true);
+            }
+            else if (_ghostFx.isPlaying)
+            {
+                _ghostFx.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            }
+        }
+
+        /// <summary>
+        /// 一圈贴地的淡蓝白光点，慢慢往上飘、变小、淡掉。世界坐标模拟：鬼魂走动时身后会留下一小串。
+        /// 材质用 Sprites/Default（不受光、带透明，打包时一定在）+ 运行时画的一张圆形柔边贴图。
+        /// </summary>
+        private ParticleSystem CreateGhostFx()
+        {
+            var go = new GameObject("GhostFeetFx");
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+            go.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);   // 锥形默认朝 +Z，转成朝上
+
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var main = ps.main;
+            main.loop = true;
+            main.playOnAwake = false;
+            main.duration = 1f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.7f, 1.3f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.04f, 0.14f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.06f);
+            main.startColor = new Color(0.86f, 0.94f, 1f, 0.9f);
+            main.gravityModifier = -0.03f;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 80;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 24f;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 12f;
+            shape.radius = 0.15f;
+
+            var fade = ps.colorOverLifetime;
+            fade.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(new Color(0.75f, 0.88f, 1f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.9f, 0.15f), new GradientAlphaKey(0f, 1f) });
+            fade.color = new ParticleSystem.MinMaxGradient(g);
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0.35f));
+
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.sharedMaterial = GhostFxMaterial();
+            return ps;
+        }
+
+        private static Material GhostFxMaterial()
+        {
+            if (_ghostFxMat != null) return _ghostFxMat;
+            Shader shader = Shader.Find("Sprites/Default");
+            if (shader == null) return null;
+
+            const int n = 32;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "GhostDot" };
+            for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float dx = (x + 0.5f) / n * 2f - 1f, dy = (y + 0.5f) / n * 2f - 1f;
+                float a = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy));
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a * a));
+            }
+            tex.Apply();
+
+            _ghostFxMat = new Material(shader) { name = "GhostFeetFx", mainTexture = tex, renderQueue = 3110 };
+            return _ghostFxMat;
         }
 
         private void CacheBodyRenderers(GameObject body)

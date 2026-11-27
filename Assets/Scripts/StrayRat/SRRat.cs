@@ -96,7 +96,7 @@ namespace StrayRat
 
             // 鬼魂正在打字：字母键是在打字，不是 E 拉杆 / R 嗅 / F 倒黏液 / Q 报点。
             SRHud typingHud = SRHud.Instance;
-            if (typingHud != null && typingHud.ChatOpen)
+            if (typingHud != null && typingHud.BlocksGameInput)
             {
                 ReportFootsteps();
                 UpdateScent();
@@ -385,7 +385,7 @@ namespace StrayRat
             if (Time.time < _readyAtSqueak) return;
 
             SRHud hud = SRHud.Instance;
-            if (hud != null && hud.ChatOpen) return;   // 正在打字时点一下不算吱
+            if (hud != null && hud.BlocksGameInput) return;   // 打字 / 看说明页 / 等 READY 时点一下不算吱
 
             // 回合已经结束就不吱（结算面板上左键是 CONTINUE）。找不到 SRGame 也照样发，让服务器去判。
             SRGame game = SRGame.Instance;

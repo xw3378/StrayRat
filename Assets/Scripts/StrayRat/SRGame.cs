@@ -1,4 +1,6 @@
 // @role 回合的权威：分角色、记奶酪（每回合摆好、每秒对账，保证场上奶酪数和计数一致）、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、老鼠吱一声的雷达广播、判定胜负；回合结束后等任意一名玩家点 CONTINUE 才重开。
+//       联机每回合开始前先停在「操作说明 + READY」：在线的每个人都点了 READY 才开始（不要求凑满 3 人）；等待期间不能动、不能抓、不能捡奶酪。
+//       鬼魂聊天只发给两只老鼠（猫收不到）。
 // @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill SRStore SRStorePuzzle
 // @tune RespawnGhosts:bool::鬼魂会不会重生（默认 false：被抓后一直是鬼魂直到回合结束）
 // @tune GhostSeconds:float:3-40:只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒）
@@ -201,6 +203,22 @@ namespace StrayRat
         public int CheeseLeft => _cheeseLeft.Value;
         public int TotalCheese => _totalCheese.Value;
         public bool Ended => _ended.Value;
+
+        // ── 开局前的 READY ──
+        // 等待中 = 回合已经摆好（奶酪、店门、出生点），但还没开始：所有人看操作说明，点 READY。
+        private readonly NetworkVariable<bool> _waitingReady = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        // 哪些角色点了 READY：第 (1 << 角色号) 位。只用来给大家显示，判定看 _readyClients。
+        private readonly NetworkVariable<int> _readyRoles = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly HashSet<ulong> _readyClients = new HashSet<ulong>();
+
+        /// <summary>联机：这一回合还在等大家点 READY（期间不能动、不能抓、不能捡奶酪）。</summary>
+        public bool WaitingReady => _waitingReady.Value;
+
+        public bool IsRoleReady(int role) => (_readyRoles.Value & (1 << role)) != 0;
         public int Winner => _winner.Value;
         public float ContinueDelay => continueDelay;
         public float GhostSeconds => ghostSeconds;
@@ -270,6 +288,7 @@ namespace StrayRat
             {
                 yield return new WaitForSeconds(0.6f);
                 AssignMissingRoles();
+                ServerRefreshReady();
                 ServerRefreshLeverLayout();
             }
         }
@@ -367,7 +386,7 @@ namespace StrayRat
         /// </summary>
         public void ServerCheesePickedUp(SRCheese cheese, ulong ratClientId)
         {
-            if (!IsServer || _ended.Value || cheese == null || cheese.Collected) return;
+            if (!IsServer || _ended.Value || _waitingReady.Value || cheese == null || cheese.Collected) return;
 
             SRRole rat = RoleObjectOf(ratClientId);
             if (rat == null || !rat.IsRat || rat.Caught || rat.Carrying) return;
@@ -415,7 +434,7 @@ namespace StrayRat
         /// <summary>服务器：猫抓住了这只老鼠 → 它变成鬼魂。</summary>
         public void ServerCatchRat(SRRole rat, ulong catClientId)
         {
-            if (!IsServer || _ended.Value || rat == null || !rat.IsSpawned) return;
+            if (!IsServer || _ended.Value || _waitingReady.Value || rat == null || !rat.IsSpawned) return;
             if (!rat.IsRat || rat.Caught) return;
 
             // 单人：不变鬼魂，扣血、回起点（关卡流程处理）。
@@ -499,7 +518,15 @@ namespace StrayRat
             SRRole sender = RoleObjectOf(senderId);
             if (sender == null || !sender.IsGhost) return;   // 只有死掉的老鼠能说话
 
-            GhostMessageClientRpc(sender.RoleLabel, text);
+            // 只发给两只老鼠（发消息的鬼魂自己也看得到）；猫收不到。
+            var rats = new List<ulong>();
+            foreach (SRRole role in FindObjectsOfType<SRRole>())
+            {
+                if (role != null && role.IsSpawned && role.IsRat && !rats.Contains(role.OwnerClientId)) rats.Add(role.OwnerClientId);
+            }
+            if (!rats.Contains(senderId)) rats.Add(senderId);
+            GhostMessageClientRpc(sender.RoleLabel, text,
+                new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = rats } });
         }
 
         /// <summary>客户端：鬼魂按下标记键，把自己最近的奶酪位置告诉活着的老鼠。</summary>
@@ -590,7 +617,9 @@ namespace StrayRat
                 ServerTeleportPlayer(role, SpawnFor(role.Role));
             }
 
-            RoundStartedClientRpc();
+            // 联机：重新摆好之后先停在 READY；单人关卡直接开始。
+            if (_singlePlayer) RoundStartedClientRpc();
+            else ServerBeginReadyCheck();
             Debug.Log("[SR] 回合重开");
         }
 
@@ -599,7 +628,66 @@ namespace StrayRat
         {
             yield return null;
             if (_singlePlayer) _director.ServerBegin(this);
-            else ServerApplyCheeseSet(MultiplayerCheeseBit);
+            else
+            {
+                ServerApplyCheeseSet(MultiplayerCheeseBit);
+                ServerBeginReadyCheck();
+            }
+        }
+
+        // ── READY：服务器 ──────────────────────────────────────────────
+        private void ServerBeginReadyCheck()
+        {
+            if (!IsServer) return;
+            _readyClients.Clear();
+            _readyRoles.Value = 0;
+            _waitingReady.Value = true;
+            Debug.Log("[SR] 等所有在线玩家点 READY");
+        }
+
+        /// <summary>服务器：某个玩家点了 READY / 取消（SRRole 的 ServerRpc 转过来）。</summary>
+        public void ServerSetReady(SRRole role, bool ready)
+        {
+            if (!IsServer || !IsSpawned || !_waitingReady.Value || role == null || !role.HasRole) return;
+            if (ready) _readyClients.Add(role.OwnerClientId);
+            else _readyClients.Remove(role.OwnerClientId);
+            ServerRefreshReady();
+        }
+
+        /// <summary>
+        /// 服务器：重新数一遍。在线、有角色的人全都点了 READY → 开始；有人还没分到角色（刚连上）就先等。
+        /// 也在分角色的循环里每 0.6 秒跑一次，所以有人掉线后剩下的人都 READY 了也会开始。
+        /// </summary>
+        private void ServerRefreshReady()
+        {
+            if (!IsServer || !_waitingReady.Value) return;
+
+            var online = new HashSet<ulong>(NetworkManager.ConnectedClientsIds);
+            _readyClients.RemoveWhere(id => !online.Contains(id));
+
+            int bits = 0, players = 0;
+            bool all = true;
+            foreach (ulong id in online)
+            {
+                SRRole role = RoleObjectOf(id);
+                if (role == null || !role.HasRole) { all = false; continue; }
+                players++;
+                if (_readyClients.Contains(id)) bits |= 1 << role.Role;
+                else all = false;
+            }
+
+            if (_readyRoles.Value != bits) _readyRoles.Value = bits;
+            if (all && players > 0) ServerStartRound();
+        }
+
+        private void ServerStartRound()
+        {
+            _waitingReady.Value = false;
+            _readyClients.Clear();
+            _readyRoles.Value = 0;
+            _startedAt = Time.time;
+            RoundStartedClientRpc();
+            Debug.Log("[SR] 所有人 READY，回合开始");
         }
 
         /// <summary>
@@ -1000,6 +1088,9 @@ namespace StrayRat
         {
             if (!IsServer) return;
 
+            // 还在等 READY：不算作废，剩下的人都 READY 了就开始。
+            if (_waitingReady.Value) { ServerRefreshReady(); return; }
+
             // 少一个玩家，回合条件已经不成立了，直接作废重开。
             if (!_ended.Value && Time.time - _startedAt > 2f) ServerEnd(WinnerNone);
         }
@@ -1085,7 +1176,7 @@ namespace StrayRat
         }
 
         [ClientRpc]
-        private void GhostMessageClientRpc(string senderLabel, string text)
+        private void GhostMessageClientRpc(string senderLabel, string text, ClientRpcParams rpcParams = default)
         {
             SRHud hud = SRHud.Instance;
             if (hud != null) hud.PushChat(senderLabel, text);

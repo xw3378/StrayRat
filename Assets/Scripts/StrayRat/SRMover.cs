@@ -188,7 +188,7 @@ namespace StrayRat
 
             // 鬼魂在打字：WASD 是字母，不是走路。
             SRHud hud = SRHud.Instance;
-            bool typing = hud != null && hud.ChatOpen;
+            bool typing = hud != null && hud.BlocksGameInput;   // 打字 / 看说明页 / 开局前等 READY
 
             float h = typing ? 0f : Input.GetAxisRaw("Horizontal");
             float v = typing ? 0f : Input.GetAxisRaw("Vertical");
