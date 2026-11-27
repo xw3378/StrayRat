@@ -42,3 +42,6 @@ Thumbs.db
 # ── 超限的原始扫描件：128MB，超过 GitHub 单文件 100MB 硬限制。
 # 工程里真正用的是精简过的 Assets/Art/Block/Tree.obj（约 2MB），这个原始件只在建模阶段用过。
 /Assets/tree.obj
+# 原始件的 .meta 一起忽略：它单独出现时只会变成「莫名其妙的新文件」，
+# 而且每次被误提交、再被删掉，来回三四次了。
+/Assets/tree.obj.meta
