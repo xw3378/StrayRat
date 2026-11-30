@@ -1184,12 +1184,15 @@ namespace StrayRat
                             _tileKick[nc, nr] = dc == 0 && dr == 0 ? 1f : 0.5f;
                         }
                     }
-                    // 猫：踩响易拉罐的那只老鼠出现在猫的小地图上（每响一声刷新一次）。
-                    if (me != null && me.IsCat && hud != null) hud.OnCanClatter(ratClientId);
+                    // 猫 + 踩响罐子的那只老鼠自己：小地图上出现这只老鼠（每响一声刷新一次），
+                    // 和吱一声 / 惊飞鸽子同一张图 —— 老鼠自己看得见「我暴露了」。
+                    bool stepper = me != null && me.IsRat && me.OwnerClientId == ratClientId;
+                    if (hud != null && me != null && (me.IsCat || stepper)) hud.OnCanClatter(ratClientId);
 
                     if (alert && hud != null)
                     {
-                        if (meInside) hud.Toast("CLATTER!  ·  THE CAT HEARD THAT", SRHud.AlertKind.Danger);
+                        if (stepper) hud.Toast("CLATTER!  ·  THE CAT SAW WHERE YOU ARE", SRHud.AlertKind.Danger);
+                        else if (meInside) hud.Toast("CLATTER!  ·  THE CAT HEARD THAT", SRHud.AlertKind.Danger);
                         else if (me != null && me.IsCat) hud.Toast("YOU HEARD CANS  ·  A SHOP ON THE MAIN STREET", SRHud.AlertKind.Info);
                     }
                     break;

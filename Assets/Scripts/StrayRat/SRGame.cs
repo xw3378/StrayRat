@@ -1,7 +1,7 @@
 // @role 回合的权威：分角色、记奶酪（每回合摆好、每秒对账，保证场上奶酪数和计数一致）、处理「被抓 → 变鬼魂（默认整局不再重生）」、鬼魂聊天与报点、老鼠吱一声的雷达广播、判定胜负；回合结束后等任意一名玩家点 CONTINUE 才重开。
 //       联机每回合开始前先停在「操作说明 + READY」：在线的每个人都点了 READY 才开始（不要求凑满 3 人）；等待期间不能动、不能抓、不能捡奶酪。
 //       鬼魂聊天只发给两只老鼠（猫收不到）。
-// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill SRStore SRStorePuzzle
+// @calls SRRole SRRat SRCat SRCheese SRMover SRHud SRLevelDirector SRSpill SRPigeons SRStore SRStorePuzzle
 // @tune RespawnGhosts:bool::鬼魂会不会重生（默认 false：被抓后一直是鬼魂直到回合结束）
 // @tune GhostSeconds:float:3-40:只在 RespawnGhosts 打开时有用：当鬼魂多久后重生（秒）
 // @tune ContinueDelay:float:0-5:回合结束后多久 CONTINUE 按钮才能按（秒），防止结束那一下正在点鼠标的人误触
@@ -81,6 +81,7 @@ namespace StrayRat
         private bool _singlePlayer;
         private SRLevelDirector _director;
         private SRSpill _spill;
+        private SRPigeons _pigeons;
 
         // 绿黏液瓶子：这一关 / 这一回合还在不在地上、在哪。服务器写，所有机器据此画瓶子。
         private readonly NetworkVariable<bool> _spillAvailable = new NetworkVariable<bool>(
@@ -246,6 +247,10 @@ namespace StrayRat
             // 绿黏液不是网络对象，挂在 SRGame 身上借它的网络变量和 RPC（这样不用重跑 SRBuild）。
             _spill = GetComponent<SRSpill>();
             if (_spill == null) _spill = gameObject.AddComponent<SRSpill>();
+
+            // 鸽子群：同样挂在这里借网络（不用重跑 SRBuild）
+            _pigeons = GetComponent<SRPigeons>();
+            if (_pigeons == null) _pigeons = gameObject.AddComponent<SRPigeons>();
         }
 
         public override void OnNetworkSpawn()
@@ -760,6 +765,9 @@ namespace StrayRat
 
             // 换关 / 重开：绿黏液瓶子也跟着放回这一关的藏点。
             if (_spill != null) _spill.ServerResetForMask(mask);
+
+            // 鸽子全部落回原地
+            if (_pigeons != null) _pigeons.ServerResetAll();
         }
 
         /// <summary>联机这一回合想要几块奶酪。</summary>
@@ -1010,6 +1018,29 @@ namespace StrayRat
         }
 
         private void HandleStoreLayoutChanged(int previous, int current) => SRStore.ApplyLayout(current);
+
+        // ── 鸽子：SRPigeons 通过这两个方法广播 ─────────────────────────
+        public void ServerPigeonScatter(int flock, Vector3 from, ulong ratClientId, bool alerted)
+        {
+            if (IsServer && IsSpawned) PigeonScatterClientRpc(flock, from, ratClientId, alerted);
+        }
+
+        public void ServerPigeonReset()
+        {
+            if (IsServer && IsSpawned) PigeonResetClientRpc();
+        }
+
+        [ClientRpc]
+        private void PigeonScatterClientRpc(int flock, Vector3 from, ulong ratClientId, bool alerted)
+        {
+            if (_pigeons != null) _pigeons.ClientScatter(flock, from, ratClientId, alerted);
+        }
+
+        [ClientRpc]
+        private void PigeonResetClientRpc()
+        {
+            if (_pigeons != null) _pigeons.ClientReset();
+        }
 
         // ── 绿黏液：SRSpill 通过这几个方法写网络状态、发 RPC ──────────────
         public void ServerSetSpillPickup(bool available, Vector3 position)

@@ -191,6 +191,7 @@ namespace StrayRat
         private readonly List<Blip> _blips = new List<Blip>();
         private float _squeakAt = -100f;
         private string _squeakFrom = string.Empty;
+        private string _squeakKind = "SQUEAK";   // 小地图标题前半：SQUEAK / CANS / PIGEONS
         private ulong _squeakerId = ulong.MaxValue;
         private Vector3 _squeakPos;
 
@@ -1770,13 +1771,17 @@ namespace StrayRat
             _squeakPos = squeakPosition;
             _squeakAt = Time.time;
             _squeakFrom = string.IsNullOrEmpty(squeakerLabel) ? "A RAT" : squeakerLabel.ToUpperInvariant();
+            _squeakKind = "SQUEAK";
         }
 
         /// <summary>
         /// 店里的易拉罐被踩响了（只在猫的机器上调用）：和吱一声同一张小地图，画出踩响的那只老鼠 + 猫自己。
         /// 老鼠一直在罐子上走，就一直刷新，地图一直亮着。
         /// </summary>
-        public void OnCanClatter(ulong ratClientId)
+        public void OnCanClatter(ulong ratClientId) => OnCanClatter(ratClientId, "CANS");
+
+        /// <summary>某只老鼠弄出了动静（罐子：只在猫的屏幕上；鸽子：所有人的屏幕上），小地图上闪出它。label 是小地图标题的前半。</summary>
+        public void OnCanClatter(ulong ratClientId, string label)
         {
             SRRole rat = null;
             foreach (SRRole role in FindObjectsOfType<SRRole>())
@@ -1788,7 +1793,8 @@ namespace StrayRat
             _squeakerId = ratClientId;
             _squeakPos = rat.transform.position;
             _squeakAt = Time.time;
-            _squeakFrom = "CANS  ·  " + rat.RoleLabel.ToUpperInvariant();
+            _squeakFrom = rat.RoleLabel.ToUpperInvariant();
+            _squeakKind = string.IsNullOrEmpty(label) ? "SQUEAK" : label;
         }
 
         /// <summary>每帧重建：吱的那只（实时位置）+ 自己（实时位置）。</summary>
@@ -1856,7 +1862,7 @@ namespace StrayRat
             GUI.DrawTexture(new Rect(rect.xMax - 1f, rect.y, 1f, rect.height), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            Text(rect.x, rect.y - 28f * k, "SQUEAK  ·  " + _squeakFrom, Mathf.RoundToInt(22f * k), InkDim, TextAnchor.UpperLeft);
+            Text(rect.x, rect.y - 28f * k, _squeakKind + "  ·  " + _squeakFrom, Mathf.RoundToInt(22f * k), InkDim, TextAnchor.UpperLeft);
 
             // 街区轮廓（浅色块）：主街、横街、后巷、庭院。
             Color block = new Color(Accent.r, Accent.g, Accent.b, 0.13f);

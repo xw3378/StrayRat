@@ -411,3 +411,69 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: The spill store's entrance (shut door with only the bottom glass panel missing) wasn't obvious; open it by a crack like the other store puzzles.
 - What changed: `SRStore.ApplyMode`: in Spill mode the door now swings ajar to `ajarAngle` (32°) exactly like a cheese store. The kick plate and lower pane stay, there are no shards, and the door leaf blocks its full height. The supermarket / butcher sliding door in Spill mode senses a rat at the normal range (was 0.3×). The `crackHeight` field is no longer used.
 - Result: Verb and win/loss unchanged. All three open stores now read the same from the street; the R trail still only points at cheese stores, so which one holds the spill is found by going in.
+
+## Interaction 035 — Pigeon flocks
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: Populate the street. Try pigeons first (from a brainstorm: pigeons that scatter when a rat runs through them and give its position away to the cat).
+- What changed:
+  - New `SRPigeons`, added to the SRGame object at runtime (no scene rebuild). Nine flocks of 4–6 procedural pigeons (grey body, dark wing tips, green neck, orange beak). They are slightly taller than the rat, walk with a head-bob and peck at the ground. Spots: main-street sidewalks (three of them next to Cheese_4 / Cheese_1 / Cheese_7), the cross street north, the courtyard, and the west and east back alley, each at least 4 m from a spawn point.
+  - Server-side scatter: a moving rat within `walkRadius` 0.6 m of the flock's edge, or a sprinting rat within `sprintRadius` 1.9 m. Standing still never scatters them. Cats (player or bot) walking through also scatter them, with no alert. The flock comes back after `returnSeconds` (18 s), gliding down from above. Every round / level puts all flocks back.
+  - A rat-caused scatter alerts the cat. Single player: the nearest idle cat bot within `botHearRange` (18 m) with a clear line walks over to look (`SRCatBot.Investigate`, 4 s linger). Multiplayer: the cat player gets the "heard" cue, the toast "PIGEONS SCATTERED · A RAT IS NEARBY", and the minimap flash titled "PIGEONS · RAT A/B" (`SRHud.OnCanClatter(id, label)`). The rat sees "PIGEONS SCATTERED · THE CAT HEARD THAT" (or "WALK, DON'T RUN" when no cat heard).
+  - Flap sound: `Resources/StrayRat/PigeonFlap` if present, otherwise a generated wing-beat noise clip. 3D, about 28 m.
+  - `SRGame`: `PigeonScatterClientRpc` / `PigeonResetClientRpc`, reset from `ServerApplyCheeseSet`.
+- Result: Win/loss unchanged. New rat decision: sprint past the birds (fast, but alerts the cat) or walk carefully around them. Three cheese spots now have this trade-off built in.
+
+## Interaction 036 — Human feet on the main street; pigeons spread out
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: Add pedestrians (giant feet). Being stepped on stuns the rat and makes it drop its cheese; humans shoo cats away. Start with 2 and add one each round. Also spread the pigeon flocks out.
+- Decisions (asked the student): stomp = stun + drop cheese; humans shoo cats; 2 pedestrians, +1 per round.
+- What changed:
+  - New `SRPedestrians` (on the SRGame object, no scene rebuild). Pedestrians walk back and forth along the middle of both main-street sidewalks (z ±4.75, x −24..118), drawn from the rat's height as shoes, trouser legs and a coat hem. Their position is a function of the server clock, so every screen agrees without networking positions; only the count is synced (`SRGame.PedestrianCount`). Walk 1.2 m/s, 0.75 m stride, a thud on every step (generated clip, or `Resources/StrayRat/FootThud`).
+  - Each footstep casts a darkening shoe shadow `shadowLead` (0.4 s) before it lands. The server checks a stomp once per landing: a rat under the sole (shoe footprint + `stompRadius` 0.2 m) is stuck for `stunSeconds` 1.5 s (`SRRole.ServerStick`). If carrying, its cheese pops out 0.6–0.9 m to the outside of the lane. Toast: "STEPPED ON! · STUNNED / YOU DROPPED THE CHEESE".
+  - Shoo: a cat player within `shooRadius` 1.5 m of a pedestrian gets pushed away (`SRMover.Shove`, 4.5 m/s, input ignored for 0.35 s) and "SHOO! · HUMANS CHASE CATS OFF". Cat bots inside that radius give up the chase and back off, and won't step into it (on patrol they turn around).
+  - Count: single player Street 1/2/3 = 2/3/4, fridge levels 0. Multiplayer round n = `pedestriansFirstRound` (2) + (n − 1).
+  - Pigeons: `FlockRadius` 0.9 → 1.7 m. A pedestrian walking through a flock scatters it (no alert).
+- Result: Win/loss unchanged. The sidewalks become a risk/reward lane for rats: dangerous underfoot but a safe escort from the cat. The cat has to cut ahead of pedestrians or hunt the alley and cross street.
+
+## Interaction 037 — Pedestrians removed; pigeons use a real animated model
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: Undo the pedestrian (human feet) feature but keep the pigeons. Use a downloaded 3D pigeon model (`pigeon.zip`: "Realistic Animated Rock Pigeon", glb + textures) if possible.
+- What changed:
+  - Pedestrians: deleted `SRPedestrians.cs`; removed its hooks from `SRGame` (count variable, stomp / shoo RPCs), `SRMover` (`Shove`), `SRCatBot` (shoo avoidance) and `SRPigeons` (pedestrians scattering flocks). The pigeon spacing from Interaction 036 (`FlockRadius` 1.7) stays.
+  - Model conversion (offline, in Blender): eye-cornea and poop meshes removed, body reduced from 22,336 to 6,030 triangles (skin weights kept), textures shrunk from 4K to 1024 (`PigeonDiffuse`, `PigeonNormal`, `PigeonAORough`), exported as `Assets/Resources/StrayRat/Pigeon/Pigeon.fbx` with the rig (116 bones) and the full 90 s animation.
+  - `SRPigeonImport` (editor, AssetPostprocessor): imports the FBX as Legacy animation and cuts the timeline into Walk 19–45, TakeOff 72–100, Fly 109–125, Glide 200–280, Land 440–482, Peck 508–696 and Idle 837–985 (24 fps; loop points picked by comparing bone poses frame by frame). Marks `PigeonNormal` as a normal map. Menu `Stray Rat/Reimport Pigeon Model` re-runs it.
+  - `SRPigeons`: if `Resources/StrayRat/Pigeon/Pigeon` exists, each bird is the model (falls back to the box pigeons otherwise). On first use it measures the model once (head/hip/foot bones on the Idle pose) to face it forward, scale it to `modelHeight` 0.26 m and put its feet on the ground. Walking plays Walk; stopped birds Peck or Idle (random start times, ±10% speed); scattering plays Fly; returning plays Glide, then Idle on touchdown. Shadows off; animation culled off-screen.
+- Result: Win/loss and verbs unchanged.
+
+## Interaction 038 — Pigeon texture fix
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: The pigeon model's texture was missing in game.
+- Findings: the FBX references `PigeonDiffuse.png` / `PigeonNormal.png` (relative paths, same folder), the textures imported before the model with the normal map flagged correctly, the mesh has a single UV set, and the import logged no errors. So the material Unity generated from the FBX's material description lost its texture slot.
+- What changed: `SRPigeonImport` now builds its own `Assets/Resources/StrayRat/Pigeon/PigeonMat.mat` (Standard, diffuse + normal map, smoothness 0.18) after any pigeon asset imports (also menu `Stray Rat/Rebuild Pigeon Material`). `SRPigeons` puts that material on every renderer of each pigeon. If the asset isn't there it builds the same material at runtime from the textures (with a warning, because a runtime-only material may lose the normal map in a build).
+- Result: no gameplay change.
+
+## Interaction 039 — Scattering pigeons shows the rat on everyone's minimap
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: When a rat scatters pigeons, show its position on the minimap for all players, including the rat itself, the same way and for the same time as a squeak.
+- What changed:
+  - `SRPigeons.ClientScatter`: on every screen, a rat-caused scatter calls `SRHud.OnCanClatter(ratId, "PIGEONS")`. That is the same squeak minimap (`squeakMapSeconds`, then one blink and gone), drawing that rat (tracked live) plus the viewer. Before, only the cat got it. The rat's toast is now "PIGEONS SCATTERED · EVERYONE SAW WHERE YOU ARE"; the cat's is unchanged.
+  - `SRHud`: the minimap title has its own kind (`_squeakKind`), so it reads "SQUEAK · RAT A", "CANS · RAT A" or "PIGEONS · RAT A" instead of "SQUEAK · PIGEONS · RAT A".
+- Result: Win/loss unchanged. Scattering pigeons now visibly gives the rat's position away to everyone, so walking past flocks matters more.
+
+## Interaction 040 — Can clatter shows on the stepping rat's own minimap
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: Stepping on the noisy-floor cans should show the rat's position on its own minimap too, like the pigeons.
+- What changed: `SRStorePuzzle.ClientEvent(EvClatter)` calls `SRHud.OnCanClatter` on the stepping rat's screen as well as the cat's. It's the same squeak minimap titled "CANS · RAT A", refreshed on every clank. When the cat is alerted, the stepping rat's toast is "CLATTER! · THE CAT SAW WHERE YOU ARE". The other rat's screen is unchanged (no map).
+- Result: Win/loss unchanged. The rat now sees on its own minimap that a misstep gave it away.
