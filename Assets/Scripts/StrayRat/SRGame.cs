@@ -140,6 +140,18 @@ namespace StrayRat
 
         /// <summary>SRCheese.levelMask 的这一位 = 联机那一局用的奶酪。</summary>
         public const int MultiplayerCheeseBit = 1 << 6;
+
+        /// <summary>SRCheese.levelMask 的这一位 = 只在联机后面几回合才加进来的奶酪点（Cheese_9 起）。</summary>
+        public const int MultiplayerExtraBit = 1 << 7;
+
+        [Tooltip("联机每多一回合，场上多几块奶酪（第 1 回合 3 块）。场景里的奶酪点用完就不再加。")]
+        [SerializeField] private int cheesePerRound = 2;
+
+        // 联机第几回合（1 起）。每次 CONTINUE 重开 +1：奶酪数和店里的谜题组都跟着它走。
+        private readonly NetworkVariable<int> _round = new NetworkVariable<int>(
+            1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public int Round => _round.Value;
         private int _activeCheeseMask = MultiplayerCheeseBit;
 
         // 这一回合上场的奶酪（服务器）。对账只看它们 —— 其余的奶酪被标成 Stored 藏起来了，不能算进去。
@@ -597,6 +609,9 @@ namespace StrayRat
             }
             _ghostTimers.Clear();
 
+            // 联机：下一回合 —— 多两块奶酪、换下一组店铺谜题
+            if (!_singlePlayer) _round.Value = _round.Value + 1;
+
             ServerApplyCheeseSet(_activeCheeseMask);
 
             // 窝也清空：上一局存进去的那几块不能留着当战绩。
@@ -630,6 +645,7 @@ namespace StrayRat
             if (_singlePlayer) _director.ServerBegin(this);
             else
             {
+                _round.Value = 1;
                 ServerApplyCheeseSet(MultiplayerCheeseBit);
                 ServerBeginReadyCheck();
             }
@@ -702,11 +718,13 @@ namespace StrayRat
             int total = 0;
             var active = new List<SRCheese>();
             _activeCheeses.Clear();
+            // 联机：按回合数挑奶酪（3 + 2 ×（回合 - 1）块），不再只看联机位
+            HashSet<SRCheese> mpPick = mask == MultiplayerCheeseBit ? PickMultiplayerCheeses() : null;
             foreach (SRCheese cheese in FindObjectsOfType<SRCheese>())
             {
                 if (cheese == null) continue;
                 int bits = cheese.LevelMask == 0 ? MultiplayerCheeseBit : cheese.LevelMask;
-                bool on = (bits & mask) != 0;
+                bool on = mpPick != null ? mpPick.Contains(cheese) : (bits & mask) != 0;
                 // 先回原位：上一关被挪进店里、或者被抓时掉在路上的奶酪，都从头摆。
                 cheese.ServerReturnHome();
                 cheese.SetServerCollected(!on);
@@ -728,8 +746,12 @@ namespace StrayRat
             // 否则摆在后巷东段的空地上。
             if (mask == MultiplayerCheeseBit) ServerPlaceGateCheese(active);
 
-            if (mask == MultiplayerCheeseBit && total != 3)
-                Debug.LogWarning("[SR] 联机这一回合上场的奶酪是 " + total + " 块（应为 3）：检查场景里 levelMask 含联机位的奶酪。");
+            if (mask == MultiplayerCheeseBit)
+            {
+                int want = MultiplayerCheeseTarget();
+                Debug.Log("[SR] 联机第 " + _round.Value + " 回合：奶酪 " + total + " 块"
+                          + (total < want ? "（想要 " + want + "，场景里的奶酪点不够了）" : ""));
+            }
 
             _totalCheese.Value = total;
             _cheeseLeft.Value = total;
@@ -740,14 +762,54 @@ namespace StrayRat
             if (_spill != null) _spill.ServerResetForMask(mask);
         }
 
-        /// <summary>联机：还在原位、没被挪进店里的那块奶酪（通常是储物间里的 Cheese_3），按概率换个地方。</summary>
+        /// <summary>联机这一回合想要几块奶酪。</summary>
+        private int MultiplayerCheeseTarget() => 3 + Mathf.Max(0, cheesePerRound) * Mathf.Max(0, _round.Value - 1);
+
+        /// <summary>
+        /// 联机：按回合挑出上场的奶酪。顺序 = 联机位那三块（Cheese_1..3）→ 单人街区关的点（Cheese_4..8）
+        /// → 只给联机用的加点（Cheese_9..）。冰箱里的 Food_* 永远不上。
+        /// </summary>
+        private HashSet<SRCheese> PickMultiplayerCheeses()
+        {
+            var pool = new List<SRCheese>();
+            foreach (SRCheese c in FindObjectsOfType<SRCheese>())
+            {
+                if (c != null && c.name.StartsWith("Cheese_")) pool.Add(c);
+            }
+
+            int Tier(SRCheese c)
+            {
+                int bits = c.LevelMask == 0 ? MultiplayerCheeseBit : c.LevelMask;
+                if ((bits & MultiplayerCheeseBit) != 0) return 0;
+                if ((bits & MultiplayerExtraBit) != 0) return 2;
+                return 1;
+            }
+
+            int Num(SRCheese c) => int.TryParse(c.name.Substring("Cheese_".Length), out int n) ? n : 999;
+
+            pool.Sort((a, b) =>
+            {
+                int t = Tier(a).CompareTo(Tier(b));
+                return t != 0 ? t : Num(a).CompareTo(Num(b));
+            });
+
+            int want = Mathf.Min(MultiplayerCheeseTarget(), pool.Count);
+            var pick = new HashSet<SRCheese>();
+            for (int i = 0; i < want; i++) pick.Add(pool[i]);
+            return pick;
+        }
+
+        /// <summary>
+        /// 联机：储物间里那块（Cheese_3，原位就在双拉杆门后）按概率换个地方：
+        /// 一半概率藏进某道双拉杆门后面，否则挪到一块被搬进店里的奶酪空出来的原位上（那里保证没有别的奶酪）。
+        /// </summary>
         private void ServerPlaceGateCheese(List<SRCheese> active)
         {
             SRCheese loose = null;
             foreach (SRCheese c in active)
             {
                 if (c == null || SRStore.Containing(c.transform.position) != null) continue;
-                loose = c;
+                if (NearGateSpot(c.Home)) { loose = c; break; }
             }
             if (loose == null) return;
 
@@ -760,12 +822,12 @@ namespace StrayRat
                 return;
             }
 
-            // 没抽中：放到别的奶酪的原位里、不在店里也不在门后的那个点（后巷东段 Cheese_2 的原位）。
-            // 从后往前找：Cheese_2（后巷东段）排在 Cheese_1（主街）后面，优先用后巷那个点。
+            // 空出来的原位：那块奶酪已经被搬进店里了。从后往前找（后巷的点排在主街的后面，优先后巷）。
             for (int k = active.Count - 1; k >= 0; k--)
             {
                 SRCheese c = active[k];
                 if (c == null || c == loose) continue;
+                if (SRStore.Containing(c.transform.position) == null) continue;     // 还在原位 = 那里有人
                 Vector3 home = c.Home;
                 if (SRStore.Containing(home) != null || NearGateSpot(home)) continue;
                 loose.ServerPlace(home);
@@ -917,8 +979,10 @@ namespace StrayRat
         private void ServerRollStores(int mask, List<SRCheese> active)
         {
             const int streetBits = (1 << 0) | (1 << 1) | (1 << 2) | MultiplayerCheeseBit;
-            // 谜题组：街区 1 / 2 / 3 各一组；联机用最难那组（有双拉杆，两只老鼠正好分工）
-            int puzzleSet = (mask & (1 << 0)) != 0 ? 0 : (mask & (1 << 1)) != 0 ? 1 : 2;
+            // 谜题组：街区 1 / 2 / 3 各一组
+            // 联机：按回合轮换 —— 第 1 回合用街区 1 那组（超市迷宫 / 喷雾 / 木箱台阶），第 2 回合街区 2，第 3 回合街区 3，再从头来
+            int puzzleSet = mask == MultiplayerCheeseBit ? (Mathf.Max(1, _round.Value) - 1) % 3
+                          : (mask & (1 << 0)) != 0 ? 0 : (mask & (1 << 1)) != 0 ? 1 : 2;
             int code = (mask & streetBits) != 0 ? SRStore.PickLayout(_storeLayout.Value, _storeRng, puzzleSet) : 0;
             _puzzleBits.Value = 0;
             _storeLayout.Value = code;
@@ -1200,7 +1264,9 @@ namespace StrayRat
         private void RoundStartedClientRpc()
         {
             SRHud hud = SRHud.Instance;
-            if (hud != null) hud.Toast("NEW ROUND");
+            if (hud == null) return;
+            if (_singlePlayer) hud.Toast("NEW ROUND");
+            else hud.Toast("ROUND " + _round.Value + "  ·  " + _totalCheese.Value + " CHEESE TO FIND");
         }
     }
 }

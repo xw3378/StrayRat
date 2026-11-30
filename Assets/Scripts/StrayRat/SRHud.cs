@@ -483,7 +483,7 @@ namespace StrayRat
             int body = Mathf.RoundToInt(44f * k);
             float bodyW = w * 0.88f;
             Fit(w * 0.5f, h * 0.438f, "ONE CAT HUNTS TWO RATS ON ONE CITY BLOCK AFTER DARK.", body, Ink, bodyW);
-            Fit(w * 0.5f, h * 0.487f, "THE RATS SMELL OUT THREE CHEESE AND COMPETE FOR THE MOST.", body, Ink, bodyW);
+            Fit(w * 0.5f, h * 0.487f, "THE RATS SMELL OUT CHEESE  ·  MORE OF IT EVERY ROUND.", body, Ink, bodyW);
             Fit(w * 0.5f, h * 0.536f, "CAUGHT RATS BECOME GHOSTS THAT SCOUT FOR THE LIVING ONE.", body, Ink, bodyW);
 
             Text(w * 0.5f, h * 0.622f, "By Maile & Xinyuan", Mathf.RoundToInt(38f * k), Accent);
@@ -798,7 +798,10 @@ namespace StrayRat
 
             if (hasRole)
             {
-                string goal = cat ? "CATCH BOTH RATS BEFORE THEY STORE ALL 3 CHEESES" : "FIND THE 3 CHEESES AND STORE THEM IN THE SEWER NEST";
+                SRGame g = SRGame.Instance;
+                int n = g != null && g.TotalCheese > 0 ? g.TotalCheese : 3;
+                string goal = cat ? "CATCH BOTH RATS BEFORE THEY STORE ALL " + n + " CHEESES" : "FIND THE " + n + " CHEESES AND STORE THEM IN THE SEWER NEST";
+                if (g != null && !g.SinglePlayer) goal = "ROUND " + g.Round + "  ·  " + goal;
                 string more = cat ? "RATS CAN ESCAPE DOWN THE MANHOLES  ·  YOU'RE TOO BIG TO FOLLOW"
                                   : "IF THE CAT CATCHES YOU, YOU BECOME A GHOST  ·  BOTH RATS GHOSTS = THE CAT WINS";
                 Fit(cx, y, goal, Mathf.RoundToInt(26f * k), Ink, pw);

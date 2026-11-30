@@ -391,3 +391,23 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `SRHud`: `DrawReadyScreen` shows a dark overlay with "YOU ARE RAT A / RAT B / THE CAT", the goal, a two-column key table for that role, each player's READY / NOT READY, and a READY button (click again to cancel). `DrawGhostHelp` appears after the 2 s red "YOU WERE CAUGHT" flash: T text (living rat only), Q mark, left click squeak (the cat sees it too, use it to lure the cat), R sniff, E levers, WASD drift, F spill. GOT IT dismisses it for that round, and T chat can't open while it's up. New `BlocksGameInput` (chat open / ghost help open / waiting for ready). The ghost haze's full-screen layer is removed; only the edge vignette remains, back at 0.10. `PushChat` ignores messages on the cat's screen.
   - `SRMover`, `SRRat`, `SRCat`: no movement, sprint, E / R / F / Q, squeak or pounce while `BlocksGameInput`; looking around with right mouse still works.
 - Result: Win/loss unchanged. Verbs unchanged; the cat no longer gets the ghost's chat, so ghost scouting is private to the rats. Rounds no longer start until players are ready. No scene rebuild needed; run `CGDD/Export Trace Docs`, and rebuild the web build for browser play.
+
+## Interaction 033 — Multiplayer: +2 cheese per round, store puzzles rotate by round
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: In multiplayer, each new round should have more cheese (about two more each time), and the open stores should use the different puzzle sets from single player instead of always the same one.
+- What changed:
+  - `SRGame`: networked `_round` (1 on the first multiplayer round, +1 on every CONTINUE restart). Multiplayer cheese count = 3 + `cheesePerRound` (2) × (round − 1). `PickMultiplayerCheeses` fills that count in order: the multiplayer cheeses (Cheese_1..3), then the single-player street spots (Cheese_4..8), then the new multiplayer-only spots (Cheese_9..14, `MultiplayerExtraBit` = 1<<7). The count stops growing once those run out (8 without a rebuild, 14 with). Store puzzle set by round: round 1 = Street 1 set (supermarket maze / spray / crate staircase), round 2 = Street 2 set (butcher lights-out / spray 2 / hard maze), round 3 = Street 3 set (spray 3 / noisy floor / lever cage), then it repeats. Two cheeses still go into the cheese stores and the spill into the spill store. The storage-room cheese logic only moves the cheese whose home is behind a gate, and only to a home emptied by a cheese that went into a store, so two cheeses never share a spot. The round-start toast reads "ROUND n · n CHEESE TO FIND".
+  - `SRHud`: the READY screen goal uses the real count and shows the round ("ROUND 2 · FIND THE 5 CHEESES…"). The title-page line no longer says "three cheese".
+  - `SRBuild.BuildCheeses`: six multiplayer-only spots: north sidewalk east end (105, 4.8), south sidewalk west end (−20, −4.8), cross street south-east sidewalk (57.8, −33), east side of the courtyard (33, −11), west back alley (−8, −23.5), cross street north-east sidewalk (57.8, 24).
+  - Needs `Stray Rat/Build Scene (3P)` for Cheese_9..14 (rounds 1–3 work without it), then `CGDD/Export Trace Docs`.
+- Result: Win/loss rule unchanged (store every cheese on the field / catch both rats), but each multiplayer round is longer and harder for the rats than the last, and the stores cycle through all nine puzzle types.
+
+## Interaction 034 — Spill store door left ajar like the cheese stores
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: The spill store's entrance (shut door with only the bottom glass panel missing) wasn't obvious; open it by a crack like the other store puzzles.
+- What changed: `SRStore.ApplyMode`: in Spill mode the door now swings ajar to `ajarAngle` (32°) exactly like a cheese store. The kick plate and lower pane stay, there are no shards, and the door leaf blocks its full height. The supermarket / butcher sliding door in Spill mode senses a rat at the normal range (was 0.3×). The `crackHeight` field is no longer used.
+- Result: Verb and win/loss unchanged. All three open stores now read the same from the street; the R trail still only points at cheese stores, so which one holds the spill is found by going in.

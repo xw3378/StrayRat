@@ -1,7 +1,6 @@
-// @role 一间临街铺子的门：关着 / 奶酪店（门虚掩一条只有老鼠钻得过的缝）/ 黏液店（门看着是关的，只有门扇最下面那块玻璃碎了）。每关由 SRGame 抽 3 间（2 奶酪 + 1 黏液），所有屏幕按同一个编号开门，并在店里摆这一关的谜题（SRStorePuzzle）。猫（玩家或 bot）一律进不去。
+// @role 一间临街铺子的门：关着 / 奶酪店、黏液店（门都虚掩一条只有老鼠钻得过的缝）。每关由 SRGame 抽 3 间（2 奶酪 + 1 黏液），所有屏幕按同一个编号开门，并在店里摆这一关的谜题（SRStorePuzzle）。猫（玩家或 bot）一律进不去。
 // @calls SRRole SRAutoDoor SRStorePuzzle
 // @tune AjarAngle:float:10-45:奶酪店的门虚掩多少度（32° ≈ 老鼠能过、猫过不去）
-// @tune CrackHeight:float:0.36-0.6:黏液店门扇底下那道缺口有多高（米），老鼠 0.30 高、猫 0.50 高
 // @tune JamWidth:float:0.2-0.6:超市 / 肉店被抽中时自动门只开多宽（米）
 
 using System.Collections.Generic;
@@ -352,11 +351,12 @@ namespace StrayRat
 
             if (hinge != null)
             {
-                _targetAngle = mode == Mode.Cheese ? ajarAngle : 0f;
+                // 奶酪店和黏液店一样：门虚掩一条缝（原来黏液店是「门关着、只碎了最下面那块玻璃」，太难看出来）
+                _targetAngle = mode != Mode.Closed ? ajarAngle : 0f;
                 if (snap) _angle = _targetAngle;
                 hinge.localRotation = Quaternion.Euler(0f, _angle, 0f);
 
-                bool cracked = mode == Mode.Spill;
+                const bool cracked = false;
                 if (kick != null) kick.SetActive(!cracked);
                 if (lowerGlass != null) lowerGlass.SetActive(!cracked);
                 if (shards != null) shards.SetActive(cracked);
@@ -377,8 +377,7 @@ namespace StrayRat
                 autoDoor.locked = !open;
                 autoDoor.ratsOnly = true;
                 autoDoor.maxTravel = jamWidth * 0.5f;
-                // 黏液店：贴到门口才动一下，远远看不出来这扇门能开
-                autoDoor.senseScale = mode == Mode.Spill ? 0.3f : 1f;
+                autoDoor.senseScale = 1f;
                 if (autoBlock != null) autoBlock.enabled = !open;
 
                 // 门只开 jamWidth 宽：缝两边各一块挡板，正好压在门扇停住的位置

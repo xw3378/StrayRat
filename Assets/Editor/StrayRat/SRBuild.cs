@@ -93,6 +93,8 @@ namespace StrayRat.EditorTools
         // ── 单人关卡 ──
         // 奶酪的 levelMask：第 i 位 = 单人第 i 关（街区 0..2、冰箱 3..5），第 6 位 = 联机。
         private const int L1 = 1 << 0, L2 = 1 << 1, L3 = 1 << 2, F1 = 1 << 3, F2 = 1 << 4, F3 = 1 << 5, MP = 1 << 6;
+        // 联机后几回合才加进来的奶酪点（SRGame.MultiplayerExtraBit）
+        private const int MPX = 1 << 7;
 
         /// <summary>冰箱灰盒建在街区东边很远的地方（相机远裁面 250 米，街区里看不见它）。</summary>
         private static readonly Vector3 FridgeOrigin = new Vector3(600f, 0f, 0f);
@@ -2288,7 +2290,8 @@ namespace StrayRat.EditorTools
         {
             Material shadowMat = CheeseShadowMat();
             // 所有奶酪点 + 它们在哪些局上场（levelMask）。每关的数量必须和 SRLevels 表一致：
-            //   街区 1 = 2 块、街区 2 = 3 块、街区 3 = 4 块；冰箱 1/2/3 = 2/3/4 块；联机 = 前 3 块。
+            //   街区 1 = 2 块、街区 2 = 3 块、街区 3 = 4 块；冰箱 1/2/3 = 2/3/4 块；
+            //   联机第 1 回合 = 联机位那 3 块，之后每回合多 2 块（先借街区关的点，再用 Cheese_9..14）。
             Vector3 f = FridgeOrigin;
             var spots = new List<(string name, Vector3 pos, int mask, float originY)>
             {
@@ -2300,6 +2303,14 @@ namespace StrayRat.EditorTools
                 ("Cheese_6", new Vector3(29f, 0f, -15f),    L2, 0.8f),            // 庭院
                 ("Cheese_7", new Vector3(90f, 0f, 5.6f),    L3, 0.8f),            // 主街北侧人行道东段
                 ("Cheese_8", new Vector3(96f, 0f, -25.5f),  L3, 0.8f),            // 后巷东头、老鼠洞前
+
+                // 联机加点：第 4 回合起（3 → 5 → 7 用完 Cheese_1..8 之后）每回合多两块，最多 14 块
+                ("Cheese_9",  new Vector3(105f, 0f, 4.8f),  MPX, 0.8f),          // 主街北侧人行道最东头
+                ("Cheese_10", new Vector3(-20f, 0f, -4.8f), MPX, 0.8f),          // 主街南侧人行道最西头
+                ("Cheese_11", new Vector3(57.8f, 0f, -33f), MPX, 0.8f),          // 横街南段东侧人行道（后巷以南）
+                ("Cheese_12", new Vector3(33f, 0f, -11f),   MPX, 0.8f),          // 庭院东边
+                ("Cheese_13", new Vector3(-8f, 0f, -23.5f), MPX, 0.8f),          // 后巷西段路面
+                ("Cheese_14", new Vector3(57.8f, 0f, 24f),  MPX, 0.8f),          // 横街北段东侧人行道
 
                 // 冰箱：y = 那一层的板顶，射线从板顶上方 0.4 米往下找。
                 ("Food_1", f + new Vector3(-5f, 0f, 0.5f),    F1, 0.4f),               // 地面
