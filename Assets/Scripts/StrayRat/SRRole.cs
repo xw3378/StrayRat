@@ -261,6 +261,35 @@ namespace StrayRat
             if (game != null) game.ServerSetReady(this, ready);
         }
 
+        // ── 开局前自己挑角色 ──────────────────────────────────────────
+        // 以前是「谁先进来谁当老鼠 A、第二个当老鼠 B、第三个当猫」，想当猫的人没得选。
+        // 现在加进来先挑，服务器只在回合开始前接受，而且目标角色空着才给。
+        // _pickedRole 是本地回显（按钮高亮用），真正的分配在 SRGame.ServerPickRole。
+        private int _pickedRole = RoleNone;
+
+        /// <summary>本机玩家点过的角色（0 = 还没表态）。</summary>
+        public int PickedRole => _pickedRole;
+
+        /// <summary>
+        /// 客户端：申请担任某个角色（老鼠 A / 老鼠 B / 猫）。
+        /// 服务器在回合开始前接受；目标角色被别人占了就不给。
+        /// </summary>
+        public void RequestRole(int role)
+        {
+            if (!IsOwner || !IsSpawned) return;
+            if (role != RoleRatA && role != RoleRatB && role != RoleCat) return;
+
+            _pickedRole = role;
+            RequestRoleServerRpc(role);
+        }
+
+        [ServerRpc]
+        private void RequestRoleServerRpc(int role)
+        {
+            SRGame game = SRGame.Instance;
+            if (game != null) game.ServerPickRole(this, role);
+        }
+
         /// <summary>服务器：开始 / 结束偷吃。</summary>
         public void ServerSetEating(bool eating)
         {
@@ -357,6 +386,9 @@ namespace StrayRat
 
         private void HandleRoleChanged(int previous, int current)
         {
+            // 角色定了以后就别再让选角色的按钮说自己选的是另一个了。
+            _pickedRole = current;
+
             // 换了角色，耐力上限也跟着变（老鼠比猫少）：服务器直接回满到新上限。
             if (IsServer)
             {

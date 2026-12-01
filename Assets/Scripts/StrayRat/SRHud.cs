@@ -793,9 +793,40 @@ namespace StrayRat
 
             bool hasRole = me != null && me.HasRole;
             bool cat = hasRole && me.IsCat;
-            string title = !hasRole ? "GETTING YOUR ROLE..." : cat ? "YOU ARE THE CAT" : "YOU ARE " + me.RoleLabel.ToUpperInvariant();
+            string title = !hasRole ? "CHOOSE YOUR SIDE" : cat ? "YOU ARE THE CAT" : "YOU ARE " + me.RoleLabel.ToUpperInvariant();
             Text(cx, y, title, Mathf.RoundToInt(58f * k), cat ? Danger : Accent);
             y += 82f * k;
+
+            if (!hasRole)
+            {
+                // 还没角色：先让他自己挑，挑完服务器立刻分配，这一页就换成操作说明。
+                if (me == null)
+                {
+                    Text(cx, y, "GETTING YOUR ROLE...", Mathf.RoundToInt(24f * k), InkDim);
+                    return;
+                }
+
+                Fit(cx, y, "TWO RATS, ONE CAT  ·  PICK YOUR SIDE", Mathf.RoundToInt(30f * k), Ink, pw);
+                Fit(cx, y + 40f * k, "NOTHING PICKED? YOU'LL BE ASSIGNED AUTOMATICALLY", Mathf.RoundToInt(20f * k), InkDim, pw);
+                y += 110f * k;
+
+                float bh = Mathf.Max(66f * k, h * 0.085f);
+                float bw = Mathf.Min(pw * 0.40f, 430f * k);
+                float gap = 26f * k;
+                var ratRect = new Rect(cx - bw - gap * 0.5f, y, bw, bh);
+                var catRect = new Rect(cx + gap * 0.5f, y, bw, bh);
+
+                int freeRat = FreeRatSlot(me);
+                if (freeRat == SRRole.RoleNone) BlockOff(ratRect, "RATS TAKEN", Mathf.RoundToInt(24f * k));
+                else if (Block(ratRect, "I'M A RAT", Mathf.RoundToInt(28f * k))) me.RequestRole(freeRat);
+
+                if (CatTaken()) BlockOff(catRect, "CAT TAKEN", Mathf.RoundToInt(24f * k));
+                else if (Block(catRect, "I'M THE CAT", Mathf.RoundToInt(28f * k))) me.RequestRole(SRRole.RoleCat);
+
+                y += bh + 30f * k;
+                Fit(cx, y, "THE ROUND STARTS WHEN EVERYONE ONLINE IS READY", Mathf.RoundToInt(20f * k), InkDim, pw);
+                return;
+            }
 
             if (hasRole)
             {
@@ -847,14 +878,74 @@ namespace StrayRat
             Text(cx, y, "THE ROUND STARTS WHEN EVERYONE ONLINE IS READY", Mathf.RoundToInt(18f * k), InkDim);
             y += 40f * k;
 
-            if (!hasRole) return;
-
             bool meReady = game.IsRoleReady(me.Role);
-            var btn = new Rect(cx - w * 0.11f, y, w * 0.22f, Mathf.Max(48f * k, h * 0.062f));
+
+            // 分到角色以后还想换边：目标角色还空着就能换，换完要重新 READY。
+            int freeNow = FreeRatSlot(me);
+            bool canBecomeCat = !cat && !CatTaken();
+            bool canBecomeRat = cat && freeNow != SRRole.RoleNone;
+
+            if ((canBecomeCat || canBecomeRat) && y + 96f * k < h)
+            {
+                Text(cx, y, "WRONG SIDE?  SWITCH BEFORE THE ROUND STARTS", Mathf.RoundToInt(18f * k), InkDim);
+                y += 30f * k;
+                float sw = Mathf.Min(pw * 0.22f, 280f * k);
+                var swRect = new Rect(cx - sw * 0.5f, y, sw, Mathf.Max(38f * k, h * 0.05f));
+                if (canBecomeCat)
+                {
+                    if (Block(swRect, "BECOME THE CAT", Mathf.RoundToInt(20f * k))) me.RequestRole(SRRole.RoleCat);
+                }
+                else if (Block(swRect, "BECOME A RAT", Mathf.RoundToInt(20f * k)))
+                {
+                    me.RequestRole(freeNow);
+                }
+                y += swRect.height + 18f * k;
+            }
+
+            float btnH = Mathf.Max(48f * k, h * 0.062f);
+            float btnY = Mathf.Min(y, h - btnH - 14f);
+            var btn = new Rect(cx - w * 0.11f, btnY, w * 0.22f, btnH);
             if (Block(btn, meReady ? "WAITING...  (CLICK TO CANCEL)" : "READY", Mathf.RoundToInt((meReady ? 22f : 30f) * k)))
             {
                 me.SetReady(!meReady);
             }
+        }
+
+        /// <summary>还有没有空的老鼠位（有就返回 A 或 B；两只都被占了返回 0）。</summary>
+        private int FreeRatSlot(SRRole me)
+        {
+            bool a = false, b = false;
+            foreach (SRRole r in _roles)
+            {
+                if (r == null || !r.HasRole) continue;
+                if (r.Role == SRRole.RoleRatA) a = true;
+                else if (r.Role == SRRole.RoleRatB) b = true;
+            }
+
+            // 自己点过老鼠 B 就优先给 B，免得两个人都抢 A。
+            if (me != null && me.PickedRole == SRRole.RoleRatB && !b) return SRRole.RoleRatB;
+            if (!a) return SRRole.RoleRatA;
+            if (!b) return SRRole.RoleRatB;
+            return SRRole.RoleNone;
+        }
+
+        /// <summary>猫位有没有人（只有一只猫）。</summary>
+        private bool CatTaken()
+        {
+            foreach (SRRole r in _roles)
+            {
+                if (r != null && r.HasRole && r.Role == SRRole.RoleCat) return true;
+            }
+            return false;
+        }
+
+        /// <summary>点不了的方块：画成暗的，写 TAKEN，点了没反应。</summary>
+        private void BlockOff(Rect rect, string text, int size)
+        {
+            GUI.color = new Color(BtnFill.r * 0.42f, BtnFill.g * 0.42f, BtnFill.b * 0.42f, 0.75f);
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            GUI.Label(rect, text, Style(size, new Color(0.60f, 0.58f, 0.53f), TextAnchor.MiddleCenter));
         }
 
         /// <summary>刚变成鬼魂（红色「YOU WERE CAUGHT」闪完之后）：鬼魂能做什么。点 GOT IT 关掉，这一回合不再出现。</summary>

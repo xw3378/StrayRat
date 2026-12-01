@@ -71,6 +71,10 @@ namespace StrayRat
         [SerializeField] private Vector3 leverCoopA;
         [SerializeField] private Vector3 leverCoopB;
 
+        [Header("Role pick")]
+        [Tooltip("联机开局前留多久让人自己挑角色（秒）。到点还没挑的，按 老鼠A → 老鼠B → 猫 的顺序补空位。")]
+        [SerializeField] private float rolePickSeconds = 10f;
+
         /// <summary>标题页按「SINGLE PLAYER」时设成 true，按 HOST / JOIN 时设回 false。只在房主机器上读。</summary>
         public static bool SinglePlayerRequested;
 
@@ -228,6 +232,9 @@ namespace StrayRat
 
         private readonly HashSet<ulong> _readyClients = new HashSet<ulong>();
 
+        // 服务器：每个 clientId 第一次带着 player object 出现的时间。用来数「挑角色的宽限时间」。
+        private readonly Dictionary<ulong, float> _joinedAt = new Dictionary<ulong, float>();
+
         /// <summary>联机：这一回合还在等大家点 READY（期间不能动、不能抓、不能捡奶酪）。</summary>
         public bool WaitingReady => _waitingReady.Value;
 
@@ -324,7 +331,22 @@ namespace StrayRat
                 if (client.PlayerObject == null) continue;
 
                 var role = client.PlayerObject.GetComponent<SRRole>();
-                if (role != null) players.Add(role);
+                if (role == null) continue;
+
+                players.Add(role);
+                // 第一次见到这个人：开始计「自己挑角色」的宽限时间。
+                if (!_joinedAt.ContainsKey(id)) _joinedAt[id] = Time.time;
+            }
+
+            // 掉线的人把计时也带走，免得字典越攒越大。
+            if (_joinedAt.Count > players.Count)
+            {
+                var gone = new List<ulong>();
+                foreach (ulong id in _joinedAt.Keys)
+                {
+                    if (!clients.Contains(id)) gone.Add(id);
+                }
+                foreach (ulong id in gone) _joinedAt.Remove(id);
             }
 
             var taken = new HashSet<int>();
@@ -337,9 +359,28 @@ namespace StrayRat
                 ? new[] { SRRole.RoleCat, SRRole.RoleRatA, SRRole.RoleRatB }
                 : new[] { SRRole.RoleRatA, SRRole.RoleRatB, SRRole.RoleCat };
 
+            // ① 自己挑了的先安排：谁先表态谁先占（猫只有一个）。
             foreach (SRRole role in players)
             {
                 if (role.HasRole) continue;
+
+                int want = role.PickedRole;
+                if (want == SRRole.RoleNone || taken.Contains(want)) continue;
+
+                AssignRole(role, want, taken);
+            }
+
+            // ② 宽限时间到了还没挑的，按顺序补空位。
+            //    单人模式、以及回合已经打起来之后（中途加入），都不用等。
+            float grace = (_singlePlayer || !_waitingReady.Value) ? 0f : Mathf.Max(0f, rolePickSeconds);
+
+            foreach (SRRole role in players)
+            {
+                if (role.HasRole) continue;
+
+                float joined;
+                if (!_joinedAt.TryGetValue(role.OwnerClientId, out joined)) joined = Time.time;
+                if (Time.time - joined < grace) continue;
 
                 int chosen = SRRole.RoleNone;
                 foreach (int candidate in order)
@@ -353,15 +394,54 @@ namespace StrayRat
 
                 if (chosen == SRRole.RoleNone) continue;
 
-                taken.Add(chosen);
-                role.SetServerRole(chosen);
-                role.ServerClearStaminaBonus();
-                role.ServerResetStamina();
-
-                Debug.Log("[SR] 分配角色 clientId=" + role.OwnerClientId + " → " + role.RoleLabel);
-
-                ServerTeleportPlayer(role, SpawnFor(chosen));
+                AssignRole(role, chosen, taken);
             }
+        }
+
+        /// <summary>服务器：把这个人定成 chosen 这个角色，并送到对应出生点。</summary>
+        private void AssignRole(SRRole role, int chosen, HashSet<int> taken)
+        {
+            taken.Add(chosen);
+            role.SetServerRole(chosen);
+            role.ServerClearStaminaBonus();
+            role.ServerResetStamina();
+
+            Debug.Log("[SR] 分配角色 clientId=" + role.OwnerClientId + " → " + role.RoleLabel);
+
+            ServerTeleportPlayer(role, SpawnFor(chosen));
+        }
+
+        /// <summary>
+        /// 服务器：某个玩家点了「我要当老鼠 / 我要当猫」。
+        /// 只在回合开始前有效；目标角色还被别人占着就不给。换完要重新点 READY。
+        /// </summary>
+        public void ServerPickRole(SRRole role, int want)
+        {
+            if (!IsServer || role == null || !role.IsSpawned) return;
+            if (want != SRRole.RoleRatA && want != SRRole.RoleRatB && want != SRRole.RoleCat) return;
+            if (_ended.Value || !_waitingReady.Value) return;      // 打起来之后不给换
+            if (role.HasRole && role.Role == want) return;
+
+            foreach (ulong id in NetworkManager.ConnectedClientsIds)
+            {
+                SRRole other = RoleObjectOf(id);
+                if (other == null || other == role || !other.HasRole) continue;
+                if (other.Role == want)
+                {
+                    Debug.Log("[SR] 有人想当角色 " + want + "，但已经被 clientId=" + id + " 占了");
+                    return;
+                }
+            }
+
+            // 已经表态，就不用再等宽限时间。
+            _joinedAt[role.OwnerClientId] = float.NegativeInfinity;
+
+            AssignRole(role, want, new HashSet<int>());
+
+            // 换了角色，自己那一票作废，别人的 READY 不受影响。
+            _readyClients.Remove(role.OwnerClientId);
+            ServerRefreshReady();
+            Debug.Log("[SR] 选角色 clientId=" + role.OwnerClientId + " → " + role.RoleLabel);
         }
 
         // ── 收奶酪 ─────────────────────────────────────────────────────
