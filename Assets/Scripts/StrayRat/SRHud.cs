@@ -120,7 +120,8 @@ namespace StrayRat
         private float _cacheAt;
 
         private NetBootstrap _bootstrap;
-        private Font _font;
+        private Font _font;      // 标题字体（KindlyCrunch）
+        private Font _bodyFont;  // 正文字体（Cheese Milky）
         private bool _lookReady;
         private float _roundEndAt;
 
@@ -326,6 +327,8 @@ namespace StrayRat
             if (_lookReady) return;
 
             _font = Resources.Load<Font>("StrayRat/KindlyCrunch");
+            // 正文用 Cheese Milky；没导进来就跟着标题字体走，别让界面变空白
+            _bodyFont = Resources.Load<Font>("StrayRat/CheeseMilky");
             if (_font == null)
             {
                 // 字体没导进来时退回系统字体，英文照样能看清。
@@ -337,21 +340,36 @@ namespace StrayRat
                 }
             }
 
+            if (_bodyFont == null) _bodyFont = _font;
+
             _lookReady = true;
         }
 
         private float K =>
             Mathf.Clamp((Screen.height / 1080f) * Mathf.Max(0.2f, uiScale), 0.45f, 3f);
 
+        /// <summary>正文字体。界面上绝大多数文字都走这里。</summary>
         private GUIStyle Style(int size, Color color, TextAnchor anchor)
         {
-            string key = size + "|" + (int)anchor + "|" + ColorUtility.ToHtmlStringRGBA(color);
+            return StyleWith(false, size, color, anchor);
+        }
+
+        /// <summary>标题字体。只有标题页那两行用它。</summary>
+        private GUIStyle StyleTitle(int size, Color color, TextAnchor anchor)
+        {
+            return StyleWith(true, size, color, anchor);
+        }
+
+        private GUIStyle StyleWith(bool title, int size, Color color, TextAnchor anchor)
+        {
+            // key 里必须带上字体，否则同字号同色的标题和正文会互相复用样式
+            string key = (title ? "t|" : "b|") + size + "|" + (int)anchor + "|" + ColorUtility.ToHtmlStringRGBA(color);
             GUIStyle cached;
             if (_styles.TryGetValue(key, out cached)) return cached;
 
             var st = new GUIStyle
             {
-                font = _font,
+                font = title ? _font : _bodyFont,
                 fontSize = size,
                 alignment = anchor,
                 clipping = TextClipping.Overflow,
@@ -363,12 +381,23 @@ namespace StrayRat
             return st;
         }
 
-        /// <summary>写一行字，纵坐标用「顶部」而不是基线。</summary>
+        /// <summary>写一行正文，纵坐标用「顶部」而不是基线。</summary>
         private void Text(float cx, float top, string text, int size, Color color, TextAnchor anchor = TextAnchor.MiddleCenter)
+        {
+            DrawText(false, cx, top, text, size, color, anchor);
+        }
+
+        /// <summary>写一行标题（KindlyCrunch），用法跟 Text 一样。</summary>
+        private void TextTitle(float cx, float top, string text, int size, Color color, TextAnchor anchor = TextAnchor.MiddleCenter)
+        {
+            DrawText(true, cx, top, text, size, color, anchor);
+        }
+
+        private void DrawText(bool title, float cx, float top, string text, int size, Color color, TextAnchor anchor)
         {
             if (string.IsNullOrEmpty(text)) return;
 
-            GUIStyle st = Style(size, color, anchor);
+            GUIStyle st = title ? StyleTitle(size, color, anchor) : Style(size, color, anchor);
             Vector2 sz = st.CalcSize(new GUIContent(text));
             float x = anchor == TextAnchor.MiddleCenter ? cx - sz.x * 0.5f
                     : anchor == TextAnchor.UpperRight ? cx - sz.x
@@ -477,8 +506,8 @@ namespace StrayRat
             GUI.color = Color.white;
 
             // 字间距靠空格撑开（IMGUI 没有 letter spacing），这个字体的空格是有宽度的
-            Text(w * 0.5f, h * 0.185f, "S T R A Y   R A T", Mathf.RoundToInt(140f * k), Accent);
-            Text(w * 0.5f, h * 0.343f, "a residential block, after dark", Mathf.RoundToInt(40f * k), Accent);
+            TextTitle(w * 0.5f, h * 0.185f, "S T R A Y   R A T", Mathf.RoundToInt(140f * k), Accent);
+            TextTitle(w * 0.5f, h * 0.343f, "a residential block, after dark", Mathf.RoundToInt(40f * k), Accent);
             HLine(w * 0.5f, h * 0.398f, w * 0.62f, Mathf.Max(1f, 2f * k), Accent);
 
             int body = Mathf.RoundToInt(44f * k);
