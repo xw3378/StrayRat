@@ -21,6 +21,7 @@ flowchart TD
   SRMenuCamera("<b>SRMenuCamera</b><br/>大厅相机：还没进局（场景里没有本机玩家对象）时提供唯一视角。")
   SRMouseHole("<b>SRMouseHole</b><br/>街区第 3 关的出口：后巷东头墙上的老鼠洞。平时是个黑洞；第 3 关收齐奶酪后亮起来，老鼠走进去就进冰箱。洞前有一道要两根拉杆才开的闸门（CoopDoor）。")
   SRMover("<b>SRMover</b><br/>拥有者本地的移动与视角：WASD 走、按住右键转视角、Shift 申请冲刺（服务器批不批看耐力）、重力。")
+  SRPigeons("<b>SRPigeons</b><br/>街上的鸽子群：几群鸽子在人行道 / 庭院 / 后巷啄食走动。老鼠冲刺经过（或走路贴得很近）会把整群惊飞 —— 扑棱声所有人都听得见，单人时附近看得见那里的猫 bot 会过来查看，所有人（含这只老鼠自己）的小地图上都闪出这只老鼠，和吱一声一样。猫走过去也会惊飞鸽子，但不报信。飞走的鸽子过一阵会飞回来。服务器判定惊飞，所有屏幕各自画鸽子。")
   SRRat("<b>SRRat</b><br/>老鼠：E 收奶酪（申请 → 服务器校验距离与是否已被收），近处有拉杆时 E 改为拉拉杆；R 排出一条黄色气味线（地面上→最近奶酪，奶酪在店里时绕进店门；下水道里→奶酪窝）；左键吱一声（所有人屏幕上弹出小地图：吱的那只老鼠的实时位置 + 看图的人自己）；R 的气味线：叼着奶酪→窝，没叼→最近能捡的奶酪，目标在另一层时先引到井盖 / 梯子；跑动时上报脚步声。")
   SRRatAnim("<b>SRRatAnim</b><br/>老鼠模型的跑动动画：按这只老鼠实际移动的速度播放 RAT.fbx 自带的那段循环；站住时把骨骼平滑地混回模型本身的站姿（绑定姿势）。只看位移，所以本机和别人屏幕上的老鼠都对。")
   SRRole("<b>SRRole</b><br/>玩家角色状态：谁是猫、谁是鼠、有没有被抓、是否正在冲刺、还剩多少耐力。全部由服务器写、所有人读。")
@@ -29,7 +30,7 @@ flowchart TD
   SRSewerLamp("<b>SRSewerLamp</b><br/>下水道的旧灯：亮度轻微抖动，像接触不良的荧光灯。纯表现。")
   SRSewerWater("<b>SRSewerWater</b><br/>下水道的水面：贴图顺着水流方向缓慢滚动 + 水面轻微起伏。纯表现，不参与任何判定。")
   SRSpill("<b>SRSpill</b><br/>绿色黏液：街区 1-3 每关、联机每回合各藏一瓶 —— 放在这一关抽中的「黏液店」正中（没有店时退回原来的藏点）。活着的老鼠碰到就捡起，随时按 F 在脚下倒出一滩半径 2 米的亮绿黏液；猫（玩家或 bot）第一次踩进去就被黏住 2 秒，不能走也不能抓，老鼠照常能在里面跑。没被踩到的黏液 6 秒后干掉。服务器判定，所有屏幕画瓶子和黏液。")
-  SRStore("<b>SRStore</b><br/>一间临街铺子的门：关着 / 奶酪店（门虚掩一条只有老鼠钻得过的缝）/ 黏液店（门看着是关的，只有门扇最下面那块玻璃碎了）。每关由 SRGame 抽 3 间（2 奶酪 + 1 黏液），所有屏幕按同一个编号开门，并在店里摆这一关的谜题（SRStorePuzzle）。猫（玩家或 bot）一律进不去。")
+  SRStore("<b>SRStore</b><br/>一间临街铺子的门：关着 / 奶酪店、黏液店（门都虚掩一条只有老鼠钻得过的缝）。每关由 SRGame 抽 3 间（2 奶酪 + 1 黏液），所有屏幕按同一个编号开门，并在店里摆这一关的谜题（SRStorePuzzle）。猫（玩家或 bot）一律进不去。")
   SRStorePuzzle("<b>SRStorePuzzle</b><br/>店里的谜题：每关抽中的 3 间店各摆一个（街区 1：货架迷宫〔超市〕/ 杀虫剂喷雾 / 木箱台阶；街区 2：熄灯店〔肉店〕/ 更难的喷雾 / 更难的迷宫；街区 3：最难的喷雾 / 易拉罐地面 / 双拉杆铁笼）。易拉罐一响，街对面生成一只看门猫，过马路到店门口踱步 10 秒。所有机器按同一个种子搭出一模一样的场景；喷雾、拉杆、易拉罐的判定只在服务器上做。")
   (none)("<b>(none)</b><br/>script missing")
   Assets/Resources/StrayRat/DuskGrade.shader("<b>Assets/Resources/StrayRat/DuskGrade.shader</b><br/>script missing")
@@ -76,6 +77,7 @@ flowchart TD
   SRGame --> SRHud
   SRGame --> SRLevelDirector
   SRGame --> SRSpill
+  SRGame --> SRPigeons
   SRGame --> SRStore
   SRGame --> SRStorePuzzle
   SRGrade --> Assets/Resources/StrayRat/DuskGrade.shader
@@ -107,6 +109,12 @@ flowchart TD
   SRMover --> SRCat
   SRMover --> SRRat
   SRMover --> SRHud
+  SRPigeons --> SRGame
+  SRPigeons --> SRRole
+  SRPigeons --> SRCatBot
+  SRPigeons --> SRCat
+  SRPigeons --> SRHud
+  SRPigeons --> SRLevelDirector
   SRRat --> SRRole
   SRRat --> SRMover
   SRRat --> SRGame
@@ -149,4 +157,4 @@ flowchart TD
   classDef ui fill:#efe6cf,stroke:#c4841a,color:#1a140e,stroke-width:2px
   classDef other fill:#efe6cf,stroke:#1a140e,color:#1a140e,stroke-width:2px
   class SRHud,SRMenuCamera,SRBuild(编辑器摆点),SRBuild(编辑器生成时挂载) ui
-  class SRAutoDoor,SRCat,SRCatAnim,SRCatBot,SRCheese,SRCheeseStash,SRDusk,SRDuskHost,SRFood,SRFridge,SRGame,SRGrade,SRLevelDirector,SRLevels,SRLeverGlow,SRManhole,SRMouseHole,SRMover,SRRat,SRRatAnim,SRRole,SRSewerAtmosphere,SRSewerDrip,SRSewerLamp,SRSewerWater,SRSpill,SRStore,SRStorePuzzle,(none),Assets/Resources/StrayRat/DuskGrade.shader,Assets/Resources/StrayRat/DuskSky.shader,CoopDoor,InteractToggle,NetBootstrap,SRGrade.cs,SyncedBool,无 other
+  class SRAutoDoor,SRCat,SRCatAnim,SRCatBot,SRCheese,SRCheeseStash,SRDusk,SRDuskHost,SRFood,SRFridge,SRGame,SRGrade,SRLevelDirector,SRLevels,SRLeverGlow,SRManhole,SRMouseHole,SRMover,SRPigeons,SRRat,SRRatAnim,SRRole,SRSewerAtmosphere,SRSewerDrip,SRSewerLamp,SRSewerWater,SRSpill,SRStore,SRStorePuzzle,(none),Assets/Resources/StrayRat/DuskGrade.shader,Assets/Resources/StrayRat/DuskSky.shader,CoopDoor,InteractToggle,NetBootstrap,SRGrade.cs,SyncedBool,无 other

@@ -477,3 +477,14 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: Stepping on the noisy-floor cans should show the rat's position on its own minimap too, like the pigeons.
 - What changed: `SRStorePuzzle.ClientEvent(EvClatter)` calls `SRHud.OnCanClatter` on the stepping rat's screen as well as the cat's. It's the same squeak minimap titled "CANS · RAT A", refreshed on every clank. When the cat is alerted, the stepping rat's toast is "CLATTER! · THE CAT SAW WHERE YOU ARE". The other rat's screen is unchanged (no map).
 - Result: Win/loss unchanged. The rat now sees on its own minimap that a misstep gave it away.
+
+## Interaction 041 — Pigeon coo on scatter; Matcha Style for titles and headings
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: Play the supplied pigeon coo when a flock is startled. Use the supplied Matcha Style font for titles and headings (e.g. "Stray Rat", "You are Rat A").
+- Decisions (asked the student): besides the main title, READY-screen title, "YOU'RE A GHOST", single-player level panels and round result, the title-page subtitle and the credits line also use it. The fridge door warning and the task-box labels stay in the body font.
+- What changed:
+  - `Assets/Resources/StrayRat/PigeonCoo.mp3` (8 s, five coos). `SRPigeons.PlayCoo` plays it 3D at the flock together with the flap on every scatter, but only the first `cooSeconds` (2.6 s = the first two coos) with a 0.3 s fade-out, at `cooVolume` 0.75 and a slightly random pitch. `SRPigeonImport.OnPreprocessAudio` forces PigeonCoo / PigeonFlap to mono so the 3D direction is audible (PigeonFlap needs a reimport to pick this up).
+  - `Assets/Resources/StrayRat/MatchaStyle.ttf`. `SRHud` title font = Matcha Style (falls back to KindlyCrunch, then a system font). `TextTitle` is now used for "S T R A Y R A T", the subtitle, "By Maile & Xinyuan", the READY-screen title ("CHOOSE YOUR SIDE" / "YOU ARE RAT A/B" / "YOU ARE THE CAT"), "YOU'RE A GHOST", the level panel title and the round-result title. The font has no "·" glyph; none of these lines use it.
+- Result: no gameplay change.

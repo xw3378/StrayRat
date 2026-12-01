@@ -346,3 +346,145 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `SRRat.ScentTarget`: carrying → stash; not carrying → nearest cheese on the ground. If the target is on the other level (surface ↔ sewer, including cheese dropped in the sewer), the trail goes to the manhole (on the surface) or ladder (in the sewer) with the shortest total route (`SRManhole.BestRoute`: walk to it + from its landing point to the target). After changing level, the next R points at the target itself.
   - Needs `Stray Rat/Build Scene (3P)` for the walls, then `CGDD/Export Trace Docs`.
 - Result: Win/loss unchanged. Eating now builds a longer sprint over the round, which rewards detours to shops and gates.
+
+## Interaction 029 — Multiplayer fixes: Rat B squeak, HUD game lookup, sniff/squeak moved next to the action prompt
+
+- Date: 2026-11-24
+- Who asked: student
+- Request: In a multiplayer test, the top-left cheese counter disappeared, Rat B couldn't squeak, and the end-of-round screen never appeared. Move the sniff/squeak text from the left column to a right-aligned line in the same row as the left-aligned action prompt. When asked, the student chose: right edge of the task box, always shown (even with no action prompt), one line. All players were on the same build, and everyone saw the bugs (host too).
+- What changed:
+  - `SRRat`: squeaking sends `RequestSqueakServerRpc` on the rat's own player object, which then calls `SRGame.ServerSqueak(OwnerClientId)` on the server. Before, the request went through the `SRGame` scene object and was silently dropped whenever the client's `SRGame.Instance` was missing or not spawned. The cooldown now starts whenever the request is sent. Squeaks are still refused after the round ends.
+  - `SRGame`: removed `RequestSqueak` and its ServerRpc; `ServerSqueak` is public and checks `IsSpawned`. `Instance` is set again in `OnNetworkSpawn`. If it is ever empty, it looks the object up again (prefers a spawned one, at most every 0.5 s), so the cheese counter and the round-end panel no longer fail just because the static reference was cleared.
+  - `SRHud`: the rat's "SNIFF READY · R / SNIFF IN x" and "SQUEAK READY · LEFT CLICK / SQUEAK IN x" are one line on a dark plate (same style as the action prompt, accent bar on the right), right-aligned to the task box's right edge on the action prompt's row. The plate matches the prompt's height, keeps a fixed width so the countdown doesn't jitter, and is always shown for rats. Ready abilities are amber; ones still cooling down are dim. The green-spill line moved up into the freed left-column slot. A one-time `[SR] HUD: SRGame …` warning is logged if the HUD can't find a spawned `SRGame` 3 s into a game, for diagnosis.
+- Result: Win/loss and verbs unchanged. Needs `CGDD/Export Trace Docs`; no scene rebuild.
+
+## Interaction 030 — Can-store cheese never spawns inside the walls
+
+- Date: 2026-11-24
+- Who asked: student
+- Request: In the can (noisy floor) store puzzle, the cheese could spawn inside the visible wall border; stop that. (Also asked where the green spill is in multiplayer — answered, no change.)
+- Cause: `SRStorePuzzle.BuildNoisy` spreads its 0.6 m grid across the full shop width and put the goal (the cheese) in whichever back-row cell was farthest along the maze. That was often an outer column, whose centre is only about 0.3 m from the wall face, so the cheese sank into the white wall / wall shelving.
+- What changed: the goal now skips the two outer columns and any cell where a 0.6 × 0.35 × 0.6 m box above the floor overlaps the shop's own static geometry (walls, wall shelves, counters; same filter as `IsShopGeometry`). It searches the last three rows, back first, picking the farthest-along clear cell. The quiet path is traced from that cell. If none qualifies, it falls back to the middle column of the back row and logs a warning. Geometry is identical on every machine, so every machine builds the same path.
+- Result: Win/loss and verbs unchanged. No scene rebuild needed.
+
+## Interaction 031 — Ghost chat works (Enter / Esc, reaches everyone), lighter ghost haze
+
+- Date: 2026-11-24
+- Who asked: student
+- Request: In multiplayer, the ghost rat's white haze is too strong; make it 30% weaker. Ghost chat didn't work: Enter didn't send, Esc didn't close, and messages never appeared on other players' screens.
+- Cause: `SRHud.DrawChatInput` checked for Enter / Esc after drawing the `GUI.TextField`. Once the field has keyboard focus it swallows those keys, so the check never saw them and nothing was ever sent. The send (and the ghost's Q mark) also went through ServerRpcs on the `SRGame` scene object, the same route that dropped Rat B's squeak.
+- What changed:
+  - `SRHud`: Enter / Esc are handled before the text field. A new `Update` handles opening with T and also catches Enter / Esc with `Input.GetKeyDown` as a fallback (e.g. in the web build). The T that opens the box is no longer typed into it, and closing clears keyboard focus. The haze over a ghost's screen is 30% lighter: full-screen layer 0.16 → 0.112, edge band 0.10 → 0.07.
+  - `SRRat`: `SendGhostMessage` → `RequestGhostMessageServerRpc` and Q → `RequestMarkServerRpc` on the ghost's own player object, which call `SRGame.ServerGhostMessage` / `ServerMarkNearestCheese` on the server (still checked: sender must be a ghost; text trimmed to 90 characters). While the chat box is open, E / R / F / Q / left click do nothing.
+  - `SRMover`: while the chat box is open, WASD and Shift don't move or sprint the ghost.
+  - `SRGame`: removed `SubmitGhostMessage`, `MarkNearestCheese` and their SRGame-side ServerRpcs.
+- Result: Win/loss and verbs unchanged. No scene rebuild needed; rebuild the web build to test in the browser.
+
+## Interaction 032 — READY screen with controls, ghost help panel, ghost foot particles, rats-only ghost chat, vignette-only haze
+
+- Date: 2026-11-27
+- Who asked: student
+- Request: Remove the white haze over a ghost's screen and keep only a white border vignette. Ghost chat should only reach the living rat, not the cat. Make ghost rats easier to spot with a light particle effect at their feet. Before each multiplayer round, show a controls screen; the round starts only when every online player clicks READY. Show a second controls screen when a rat becomes a ghost (T to text, Q to mark cheese, squeak to confuse the cat). When asked, the student chose: the READY screen appears every round (first round and after each CONTINUE); it starts when everyone currently online is ready, not only with 3 players; each player sees only their own role's controls; the ghost screen stays up until GOT IT is clicked.
+- What changed:
+  - `SRGame`: new networked `_waitingReady` and `_readyRoles` (bit per role, for display). Multiplayer `BeginAfterSpawn` and `ServerRestart` set up the round, then wait (`ServerBeginReadyCheck`). `ServerSetReady` / `ServerRefreshReady` start the round (`ServerStartRound`: resets `_startedAt`, sends the "NEW ROUND" toast) once every connected player has a role and is ready, with at least 1 player. The check also runs every 0.6 s in the role loop. A player who connects without a role yet holds the start. A disconnect while waiting doesn't abandon the round. While waiting, `ServerCatchRat` and `ServerCheesePickedUp` do nothing. Ghost chat `GhostMessageClientRpc` is sent only to the rats' clients (sender included), never the cat.
+  - `SRRole`: `SetReady` → `SetReadyServerRpc` (owner RPC, used by rats and the cat). Ghost rats get a `GhostFeetFx` particle system on other players' screens: 24 soft pale-blue dots/s from a 0.15 m ring at the feet, drifting up 0.7–1.3 s, fading and shrinking, simulated in world space so a moving ghost leaves a short trail. It uses `Sprites/Default` with a generated round texture and stops when the rat is no longer a ghost.
+  - `SRHud`: `DrawReadyScreen` shows a dark overlay with "YOU ARE RAT A / RAT B / THE CAT", the goal, a two-column key table for that role, each player's READY / NOT READY, and a READY button (click again to cancel). `DrawGhostHelp` appears after the 2 s red "YOU WERE CAUGHT" flash: T text (living rat only), Q mark, left click squeak (the cat sees it too, use it to lure the cat), R sniff, E levers, WASD drift, F spill. GOT IT dismisses it for that round, and T chat can't open while it's up. New `BlocksGameInput` (chat open / ghost help open / waiting for ready). The ghost haze's full-screen layer is removed; only the edge vignette remains, back at 0.10. `PushChat` ignores messages on the cat's screen.
+  - `SRMover`, `SRRat`, `SRCat`: no movement, sprint, E / R / F / Q, squeak or pounce while `BlocksGameInput`; looking around with right mouse still works.
+- Result: Win/loss unchanged. Verbs unchanged; the cat no longer gets the ghost's chat, so ghost scouting is private to the rats. Rounds no longer start until players are ready. No scene rebuild needed; run `CGDD/Export Trace Docs`, and rebuild the web build for browser play.
+
+## Interaction 033 — Multiplayer: +2 cheese per round, store puzzles rotate by round
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: In multiplayer, each new round should have more cheese (about two more each time), and the open stores should use the different puzzle sets from single player instead of always the same one.
+- What changed:
+  - `SRGame`: networked `_round` (1 on the first multiplayer round, +1 on every CONTINUE restart). Multiplayer cheese count = 3 + `cheesePerRound` (2) × (round − 1). `PickMultiplayerCheeses` fills that count in order: the multiplayer cheeses (Cheese_1..3), then the single-player street spots (Cheese_4..8), then the new multiplayer-only spots (Cheese_9..14, `MultiplayerExtraBit` = 1<<7). The count stops growing once those run out (8 without a rebuild, 14 with). Store puzzle set by round: round 1 = Street 1 set (supermarket maze / spray / crate staircase), round 2 = Street 2 set (butcher lights-out / spray 2 / hard maze), round 3 = Street 3 set (spray 3 / noisy floor / lever cage), then it repeats. Two cheeses still go into the cheese stores and the spill into the spill store. The storage-room cheese logic only moves the cheese whose home is behind a gate, and only to a home emptied by a cheese that went into a store, so two cheeses never share a spot. The round-start toast reads "ROUND n · n CHEESE TO FIND".
+  - `SRHud`: the READY screen goal uses the real count and shows the round ("ROUND 2 · FIND THE 5 CHEESES…"). The title-page line no longer says "three cheese".
+  - `SRBuild.BuildCheeses`: six multiplayer-only spots: north sidewalk east end (105, 4.8), south sidewalk west end (−20, −4.8), cross street south-east sidewalk (57.8, −33), east side of the courtyard (33, −11), west back alley (−8, −23.5), cross street north-east sidewalk (57.8, 24).
+  - Needs `Stray Rat/Build Scene (3P)` for Cheese_9..14 (rounds 1–3 work without it), then `CGDD/Export Trace Docs`.
+- Result: Win/loss rule unchanged (store every cheese on the field / catch both rats), but each multiplayer round is longer and harder for the rats than the last, and the stores cycle through all nine puzzle types.
+
+## Interaction 034 — Spill store door left ajar like the cheese stores
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: The spill store's entrance (shut door with only the bottom glass panel missing) wasn't obvious; open it by a crack like the other store puzzles.
+- What changed: `SRStore.ApplyMode`: in Spill mode the door now swings ajar to `ajarAngle` (32°) exactly like a cheese store. The kick plate and lower pane stay, there are no shards, and the door leaf blocks its full height. The supermarket / butcher sliding door in Spill mode senses a rat at the normal range (was 0.3×). The `crackHeight` field is no longer used.
+- Result: Verb and win/loss unchanged. All three open stores now read the same from the street; the R trail still only points at cheese stores, so which one holds the spill is found by going in.
+
+## Interaction 035 — Pigeon flocks
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: Populate the street. Try pigeons first (from a brainstorm: pigeons that scatter when a rat runs through them and give its position away to the cat).
+- What changed:
+  - New `SRPigeons`, added to the SRGame object at runtime (no scene rebuild). Nine flocks of 4–6 procedural pigeons (grey body, dark wing tips, green neck, orange beak). They are slightly taller than the rat, walk with a head-bob and peck at the ground. Spots: main-street sidewalks (three of them next to Cheese_4 / Cheese_1 / Cheese_7), the cross street north, the courtyard, and the west and east back alley, each at least 4 m from a spawn point.
+  - Server-side scatter: a moving rat within `walkRadius` 0.6 m of the flock's edge, or a sprinting rat within `sprintRadius` 1.9 m. Standing still never scatters them. Cats (player or bot) walking through also scatter them, with no alert. The flock comes back after `returnSeconds` (18 s), gliding down from above. Every round / level puts all flocks back.
+  - A rat-caused scatter alerts the cat. Single player: the nearest idle cat bot within `botHearRange` (18 m) with a clear line walks over to look (`SRCatBot.Investigate`, 4 s linger). Multiplayer: the cat player gets the "heard" cue, the toast "PIGEONS SCATTERED · A RAT IS NEARBY", and the minimap flash titled "PIGEONS · RAT A/B" (`SRHud.OnCanClatter(id, label)`). The rat sees "PIGEONS SCATTERED · THE CAT HEARD THAT" (or "WALK, DON'T RUN" when no cat heard).
+  - Flap sound: `Resources/StrayRat/PigeonFlap` if present, otherwise a generated wing-beat noise clip. 3D, about 28 m.
+  - `SRGame`: `PigeonScatterClientRpc` / `PigeonResetClientRpc`, reset from `ServerApplyCheeseSet`.
+- Result: Win/loss unchanged. New rat decision: sprint past the birds (fast, but alerts the cat) or walk carefully around them. Three cheese spots now have this trade-off built in.
+
+## Interaction 036 — Human feet on the main street; pigeons spread out
+
+- Date: 2026-11-30
+- Who asked: student
+- Request: Add pedestrians (giant feet). Being stepped on stuns the rat and makes it drop its cheese; humans shoo cats away. Start with 2 and add one each round. Also spread the pigeon flocks out.
+- Decisions (asked the student): stomp = stun + drop cheese; humans shoo cats; 2 pedestrians, +1 per round.
+- What changed:
+  - New `SRPedestrians` (on the SRGame object, no scene rebuild). Pedestrians walk back and forth along the middle of both main-street sidewalks (z ±4.75, x −24..118), drawn from the rat's height as shoes, trouser legs and a coat hem. Their position is a function of the server clock, so every screen agrees without networking positions; only the count is synced (`SRGame.PedestrianCount`). Walk 1.2 m/s, 0.75 m stride, a thud on every step (generated clip, or `Resources/StrayRat/FootThud`).
+  - Each footstep casts a darkening shoe shadow `shadowLead` (0.4 s) before it lands. The server checks a stomp once per landing: a rat under the sole (shoe footprint + `stompRadius` 0.2 m) is stuck for `stunSeconds` 1.5 s (`SRRole.ServerStick`). If carrying, its cheese pops out 0.6–0.9 m to the outside of the lane. Toast: "STEPPED ON! · STUNNED / YOU DROPPED THE CHEESE".
+  - Shoo: a cat player within `shooRadius` 1.5 m of a pedestrian gets pushed away (`SRMover.Shove`, 4.5 m/s, input ignored for 0.35 s) and "SHOO! · HUMANS CHASE CATS OFF". Cat bots inside that radius give up the chase and back off, and won't step into it (on patrol they turn around).
+  - Count: single player Street 1/2/3 = 2/3/4, fridge levels 0. Multiplayer round n = `pedestriansFirstRound` (2) + (n − 1).
+  - Pigeons: `FlockRadius` 0.9 → 1.7 m. A pedestrian walking through a flock scatters it (no alert).
+- Result: Win/loss unchanged. The sidewalks become a risk/reward lane for rats: dangerous underfoot but a safe escort from the cat. The cat has to cut ahead of pedestrians or hunt the alley and cross street.
+
+## Interaction 037 — Pedestrians removed; pigeons use a real animated model
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: Undo the pedestrian (human feet) feature but keep the pigeons. Use a downloaded 3D pigeon model (`pigeon.zip`: "Realistic Animated Rock Pigeon", glb + textures) if possible.
+- What changed:
+  - Pedestrians: deleted `SRPedestrians.cs`; removed its hooks from `SRGame` (count variable, stomp / shoo RPCs), `SRMover` (`Shove`), `SRCatBot` (shoo avoidance) and `SRPigeons` (pedestrians scattering flocks). The pigeon spacing from Interaction 036 (`FlockRadius` 1.7) stays.
+  - Model conversion (offline, in Blender): eye-cornea and poop meshes removed, body reduced from 22,336 to 6,030 triangles (skin weights kept), textures shrunk from 4K to 1024 (`PigeonDiffuse`, `PigeonNormal`, `PigeonAORough`), exported as `Assets/Resources/StrayRat/Pigeon/Pigeon.fbx` with the rig (116 bones) and the full 90 s animation.
+  - `SRPigeonImport` (editor, AssetPostprocessor): imports the FBX as Legacy animation and cuts the timeline into Walk 19–45, TakeOff 72–100, Fly 109–125, Glide 200–280, Land 440–482, Peck 508–696 and Idle 837–985 (24 fps; loop points picked by comparing bone poses frame by frame). Marks `PigeonNormal` as a normal map. Menu `Stray Rat/Reimport Pigeon Model` re-runs it.
+  - `SRPigeons`: if `Resources/StrayRat/Pigeon/Pigeon` exists, each bird is the model (falls back to the box pigeons otherwise). On first use it measures the model once (head/hip/foot bones on the Idle pose) to face it forward, scale it to `modelHeight` 0.26 m and put its feet on the ground. Walking plays Walk; stopped birds Peck or Idle (random start times, ±10% speed); scattering plays Fly; returning plays Glide, then Idle on touchdown. Shadows off; animation culled off-screen.
+- Result: Win/loss and verbs unchanged.
+
+## Interaction 038 — Pigeon texture fix
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: The pigeon model's texture was missing in game.
+- Findings: the FBX references `PigeonDiffuse.png` / `PigeonNormal.png` (relative paths, same folder), the textures imported before the model with the normal map flagged correctly, the mesh has a single UV set, and the import logged no errors. So the material Unity generated from the FBX's material description lost its texture slot.
+- What changed: `SRPigeonImport` now builds its own `Assets/Resources/StrayRat/Pigeon/PigeonMat.mat` (Standard, diffuse + normal map, smoothness 0.18) after any pigeon asset imports (also menu `Stray Rat/Rebuild Pigeon Material`). `SRPigeons` puts that material on every renderer of each pigeon. If the asset isn't there it builds the same material at runtime from the textures (with a warning, because a runtime-only material may lose the normal map in a build).
+- Result: no gameplay change.
+
+## Interaction 039 — Scattering pigeons shows the rat on everyone's minimap
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: When a rat scatters pigeons, show its position on the minimap for all players, including the rat itself, the same way and for the same time as a squeak.
+- What changed:
+  - `SRPigeons.ClientScatter`: on every screen, a rat-caused scatter calls `SRHud.OnCanClatter(ratId, "PIGEONS")`. That is the same squeak minimap (`squeakMapSeconds`, then one blink and gone), drawing that rat (tracked live) plus the viewer. Before, only the cat got it. The rat's toast is now "PIGEONS SCATTERED · EVERYONE SAW WHERE YOU ARE"; the cat's is unchanged.
+  - `SRHud`: the minimap title has its own kind (`_squeakKind`), so it reads "SQUEAK · RAT A", "CANS · RAT A" or "PIGEONS · RAT A" instead of "SQUEAK · PIGEONS · RAT A".
+- Result: Win/loss unchanged. Scattering pigeons now visibly gives the rat's position away to everyone, so walking past flocks matters more.
+
+## Interaction 040 — Can clatter shows on the stepping rat's own minimap
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: Stepping on the noisy-floor cans should show the rat's position on its own minimap too, like the pigeons.
+- What changed: `SRStorePuzzle.ClientEvent(EvClatter)` calls `SRHud.OnCanClatter` on the stepping rat's screen as well as the cat's. It's the same squeak minimap titled "CANS · RAT A", refreshed on every clank. When the cat is alerted, the stepping rat's toast is "CLATTER! · THE CAT SAW WHERE YOU ARE". The other rat's screen is unchanged (no map).
+- Result: Win/loss unchanged. The rat now sees on its own minimap that a misstep gave it away.
+
+## Interaction 041 — Pigeon coo on scatter; Matcha Style for titles and headings
+
+- Date: 2026-12-01
+- Who asked: student
+- Request: Play the supplied pigeon coo when a flock is startled. Use the supplied Matcha Style font for titles and headings (e.g. "Stray Rat", "You are Rat A").
+- Decisions (asked the student): besides the main title, READY-screen title, "YOU'RE A GHOST", single-player level panels and round result, the title-page subtitle and the credits line also use it. The fridge door warning and the task-box labels stay in the body font.
+- What changed:
+  - `Assets/Resources/StrayRat/PigeonCoo.mp3` (8 s, five coos). `SRPigeons.PlayCoo` plays it 3D at the flock together with the flap on every scatter, but only the first `cooSeconds` (2.6 s = the first two coos) with a 0.3 s fade-out, at `cooVolume` 0.75 and a slightly random pitch. `SRPigeonImport.OnPreprocessAudio` forces PigeonCoo / PigeonFlap to mono so the 3D direction is audible (PigeonFlap needs a reimport to pick this up).
+  - `Assets/Resources/StrayRat/MatchaStyle.ttf`. `SRHud` title font = Matcha Style (falls back to KindlyCrunch, then a system font). `TextTitle` is now used for "S T R A Y R A T", the subtitle, "By Maile & Xinyuan", the READY-screen title ("CHOOSE YOUR SIDE" / "YOU ARE RAT A/B" / "YOU ARE THE CAT"), "YOU'RE A GHOST", the level panel title and the round-result title. The font has no "·" glyph; none of these lines use it.
+- Result: no gameplay change.

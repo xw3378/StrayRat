@@ -120,7 +120,7 @@ namespace StrayRat
         private float _cacheAt;
 
         private NetBootstrap _bootstrap;
-        private Font _font;      // 标题字体（KindlyCrunch）
+        private Font _font;      // 标题字体（Matcha Style，退回 KindlyCrunch）
         private Font _bodyFont;  // 正文字体（Cheese Milky）
         private bool _lookReady;
         private float _roundEndAt;
@@ -326,7 +326,9 @@ namespace StrayRat
         {
             if (_lookReady) return;
 
-            _font = Resources.Load<Font>("StrayRat/KindlyCrunch");
+            // 标题 / 大标题用 Matcha Style；没导进来就退回原来的 KindlyCrunch
+            _font = Resources.Load<Font>("StrayRat/MatchaStyle");
+            if (_font == null) _font = Resources.Load<Font>("StrayRat/KindlyCrunch");
             // 正文用 Cheese Milky；没导进来就跟着标题字体走，别让界面变空白
             _bodyFont = Resources.Load<Font>("StrayRat/CheeseMilky");
             if (_font == null)
@@ -354,7 +356,7 @@ namespace StrayRat
             return StyleWith(false, size, color, anchor);
         }
 
-        /// <summary>标题字体。只有标题页那两行用它。</summary>
+        /// <summary>标题字体：标题页（STRAY RAT / 副标题 / 署名）、READY 屏标题、YOU'RE A GHOST、单人关卡面板、回合结果。</summary>
         private GUIStyle StyleTitle(int size, Color color, TextAnchor anchor)
         {
             return StyleWith(true, size, color, anchor);
@@ -387,7 +389,7 @@ namespace StrayRat
             DrawText(false, cx, top, text, size, color, anchor);
         }
 
-        /// <summary>写一行标题（KindlyCrunch），用法跟 Text 一样。</summary>
+        /// <summary>写一行标题（Matcha Style），用法跟 Text 一样。</summary>
         private void TextTitle(float cx, float top, string text, int size, Color color, TextAnchor anchor = TextAnchor.MiddleCenter)
         {
             DrawText(true, cx, top, text, size, color, anchor);
@@ -516,7 +518,7 @@ namespace StrayRat
             Fit(w * 0.5f, h * 0.487f, "THE RATS SMELL OUT CHEESE  ·  MORE OF IT EVERY ROUND.", body, Ink, bodyW);
             Fit(w * 0.5f, h * 0.536f, "CAUGHT RATS BECOME GHOSTS THAT SCOUT FOR THE LIVING ONE.", body, Ink, bodyW);
 
-            Text(w * 0.5f, h * 0.622f, "By Maile & Xinyuan", Mathf.RoundToInt(38f * k), Accent);
+            TextTitle(w * 0.5f, h * 0.622f, "By Maile & Xinyuan", Mathf.RoundToInt(38f * k), Accent);
 
             switch (_lobbyView)
             {
@@ -823,7 +825,7 @@ namespace StrayRat
             bool hasRole = me != null && me.HasRole;
             bool cat = hasRole && me.IsCat;
             string title = !hasRole ? "CHOOSE YOUR SIDE" : cat ? "YOU ARE THE CAT" : "YOU ARE " + me.RoleLabel.ToUpperInvariant();
-            Text(cx, y, title, Mathf.RoundToInt(58f * k), cat ? Danger : Accent);
+            TextTitle(cx, y, title, Mathf.RoundToInt(58f * k), cat ? Danger : Accent);
             y += 82f * k;
 
             if (!hasRole)
@@ -989,7 +991,7 @@ namespace StrayRat
             float cx = w * 0.5f;
             float y = h * 0.14f;
 
-            Text(cx, y, "YOU'RE A GHOST", Mathf.RoundToInt(58f * k), GhostTint);
+            TextTitle(cx, y, "YOU'RE A GHOST", Mathf.RoundToInt(58f * k), GhostTint);
             y += 82f * k;
             Fit(cx, y, "THE CAT CAN'T CATCH YOU NOW, BUT YOU CAN'T CARRY CHEESE", Mathf.RoundToInt(26f * k), Ink, pw);
             string stay = _ghostEndsAt > 0f
@@ -1026,7 +1028,7 @@ namespace StrayRat
             GUI.DrawTexture(new Rect(0f, h * 0.30f, w, h * 0.30f), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            Text(w * 0.5f, h * 0.335f, levels.PanelTitle, Mathf.RoundToInt(64f * k), Accent);
+            TextTitle(w * 0.5f, h * 0.335f, levels.PanelTitle, Mathf.RoundToInt(64f * k), Accent);
             HLine(w * 0.5f, h * 0.435f, w * 0.22f, Mathf.Max(1f, 2f * k), Accent);
             Text(w * 0.5f, h * 0.455f, levels.PanelBody, Mathf.RoundToInt(26f * k), InkDim);
             Text(w * 0.5f, h * 0.525f, levels.PanelRemaining.ToString("F1") + " seconds", Mathf.RoundToInt(22f * k), InkDim);
@@ -2074,7 +2076,7 @@ namespace StrayRat
                     break;
             }
 
-            Text(w * 0.5f, h * 0.315f, title, Mathf.RoundToInt(64f * k), color);
+            TextTitle(w * 0.5f, h * 0.315f, title, Mathf.RoundToInt(64f * k), color);
             HLine(w * 0.5f, h * 0.415f, w * 0.22f, Mathf.Max(1f, 2f * k), color);
             Text(w * 0.5f, h * 0.435f, reason, Mathf.RoundToInt(26f * k), InkDim);
 

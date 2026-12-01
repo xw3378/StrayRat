@@ -63,6 +63,13 @@ namespace StrayRat.EditorTools
             mi.clipAnimations = list;
         }
 
+        // 鸽子咕咕叫是立体声：3D 音源要单声道才听得出方向
+        private void OnPreprocessAudio()
+        {
+            if (!assetPath.EndsWith("StrayRat/PigeonCoo.mp3") && !assetPath.EndsWith("StrayRat/PigeonFlap.mp3")) return;
+            ((AudioImporter)assetImporter).forceToMono = true;
+        }
+
         private void OnPreprocessTexture()
         {
             if (!assetPath.StartsWith(Folder)) return;

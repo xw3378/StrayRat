@@ -3,6 +3,7 @@
 // @tune WalkRadius:float:0.2-2:走路时离鸽群边缘多近会惊飞（米）
 // @tune SprintRadius:float:0.5-4:冲刺时离鸽群边缘多近会惊飞（米）
 // @tune ReturnSeconds:float:5-60:惊飞之后多久飞回来（秒）
+// @tune CooSeconds:float:0.5-8:惊飞时咕咕叫放多久（秒，PigeonCoo 原片 8 秒）
 // @tune BotHearRange:float:3-40:单人时多远以内的猫 bot 会过来查看（米，还要视线畅通）
 // @tune ModelHeight:float:0.1-0.5:鸽子模型站着时有多高（米；老鼠 0.30）
 
@@ -23,6 +24,9 @@ namespace StrayRat
         [SerializeField] private float returnSeconds = 18f;
         [SerializeField] private float botHearRange = 18f;
         [SerializeField] private float investigateLinger = 4f;
+        [Tooltip("惊飞时咕咕叫放多久（秒）。PigeonCoo 原片 8 秒、五声咕咕，默认只放前两声，最后 0.3 秒淡出。")]
+        [SerializeField] private float cooSeconds = 2.6f;
+        [SerializeField] private float cooVolume = 0.75f;
 
         // 鸽群的位置（xz；y 运行时贴地）。故意放了几群在奶酪点旁边：冲过去捡最快，但会惊飞鸽子。
         // 离三个出生点都留了 4 米以上。
@@ -450,6 +454,7 @@ namespace StrayRat
             }
 
             PlayFlap(f.Center);
+            PlayCoo(f.Center);
 
             SRHud hud = SRHud.Instance;
             if (hud == null || ratClientId == ulong.MaxValue) return;
@@ -630,6 +635,47 @@ namespace StrayRat
         }
 
         // ── 扑棱声：没有素材就现场合成一段（白噪声按翅膀拍打的节奏一下一下地响，越来越弱）──
+        // ── 咕咕叫：Resources/StrayRat/PigeonCoo，惊飞时和扑棱声一起放，只放开头 cooSeconds 秒 ──
+        private static AudioClip _cooClip;
+        private static bool _cooLoaded;
+
+        private void PlayCoo(Vector3 at)
+        {
+            if (!_cooLoaded)
+            {
+                _cooLoaded = true;
+                _cooClip = Resources.Load<AudioClip>("StrayRat/PigeonCoo");
+            }
+            if (_cooClip == null) return;
+
+            var go = new GameObject("PigeonCoo");
+            go.transform.position = at + Vector3.up * 0.3f;
+            var src = go.AddComponent<AudioSource>();
+            src.clip = _cooClip;
+            src.spatialBlend = 1f;
+            src.rolloffMode = AudioRolloffMode.Linear;
+            src.minDistance = 2f;
+            src.maxDistance = 24f;
+            src.volume = cooVolume;
+            src.pitch = Random.Range(0.95f, 1.08f);
+            src.Play();
+            float len = Mathf.Min(cooSeconds, _cooClip.length) / Mathf.Max(0.5f, src.pitch);
+            StartCoroutine(FadeAndKill(src, len, 0.3f));
+        }
+
+        private static System.Collections.IEnumerator FadeAndKill(AudioSource src, float playFor, float fade)
+        {
+            float start = src.volume;
+            float t0 = Time.time;
+            while (src != null && Time.time - t0 < playFor)
+            {
+                float left = playFor - (Time.time - t0);
+                if (left < fade) src.volume = start * Mathf.Clamp01(left / fade);
+                yield return null;
+            }
+            if (src != null) Destroy(src.gameObject);
+        }
+
         private void PlayFlap(Vector3 at)
         {
             if (_flapClip == null) _flapClip = Resources.Load<AudioClip>("StrayRat/PigeonFlap");

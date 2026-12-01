@@ -53,6 +53,12 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRMover | RatHeight | float | 0.2-0.4 | — | 老鼠碰撞高度（米）。比黏液店门底下的缺口矮 |
 | SRMover | CatRadius | float | 0.12-0.35 | — | 猫碰撞半径（米）。比店门的缝宽，挤不进去 |
 | SRMover | CatHeight | float | 0.35-0.8 | — | 猫碰撞高度（米）。比黏液店门底下的缺口高 |
+| SRPigeons | WalkRadius | float | 0.2-2 | — | 走路时离鸽群边缘多近会惊飞（米） |
+| SRPigeons | SprintRadius | float | 0.5-4 | — | 冲刺时离鸽群边缘多近会惊飞（米） |
+| SRPigeons | ReturnSeconds | float | 5-60 | — | 惊飞之后多久飞回来（秒） |
+| SRPigeons | CooSeconds | float | 0.5-8 | — | 惊飞时咕咕叫放多久（秒，PigeonCoo 原片 8 秒） |
+| SRPigeons | BotHearRange | float | 3-40 | — | 单人时多远以内的猫 bot 会过来查看（米，还要视线畅通） |
+| SRPigeons | ModelHeight | float | 0.1-0.5 | — | 鸽子模型站着时有多高（米；老鼠 0.30） |
 | SRRat | PickupRange | float | 0.5-4 | — | 收奶酪判定距离（米） |
 | SRRat | InteractRange | float | 0.5-5 | — | 拉杆判定距离（米） |
 | SRRat | SoundInterval | float | 0.2-2 | — | 脚步声上报间隔（秒），越小猫听得越勤 |
@@ -81,7 +87,6 @@ Generated from `@tune` headers by the menu `CGDD/Export Trace Docs`. Hand edits 
 | SRSpill | SpillLifetime | float | 1-30 | — | 没被踩到时黏液在地上留多久（秒） |
 | SRSpill | PickupRange | float | 0.3-2 | — | 老鼠离瓶子多近自动捡起（米） |
 | SRStore | AjarAngle | float | 10-45 | — | 奶酪店的门虚掩多少度（32° ≈ 老鼠能过、猫过不去） |
-| SRStore | CrackHeight | float | 0.36-0.6 | — | 黏液店门扇底下那道缺口有多高（米），老鼠 0.30 高、猫 0.50 高 |
 | SRStore | JamWidth | float | 0.2-0.6 | — | 超市 / 肉店被抽中时自动门只开多宽（米） |
 | SRStorePuzzle | SprayGap | float | 3-10 | — | 喷雾两次之间隔多少秒（三档：7 / 5.5 / 4.5） |
 | SRStorePuzzle | SprayWarn | float | 1-4 | — | 喷之前预警多少秒（三档：2.5 / 2 / 1.5） |
