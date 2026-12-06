@@ -488,3 +488,60 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `Assets/Resources/StrayRat/PigeonCoo.mp3` (8 s, five coos). `SRPigeons.PlayCoo` plays it 3D at the flock together with the flap on every scatter, but only the first `cooSeconds` (2.6 s = the first two coos) with a 0.3 s fade-out, at `cooVolume` 0.75 and a slightly random pitch. `SRPigeonImport.OnPreprocessAudio` forces PigeonCoo / PigeonFlap to mono so the 3D direction is audible (PigeonFlap needs a reimport to pick this up).
   - `Assets/Resources/StrayRat/MatchaStyle.ttf`. `SRHud` title font = Matcha Style (falls back to KindlyCrunch, then a system font). `TextTitle` is now used for "S T R A Y R A T", the subtitle, "By Maile & Xinyuan", the READY-screen title ("CHOOSE YOUR SIDE" / "YOU ARE RAT A/B" / "YOU ARE THE CAT"), "YOU'RE A GHOST", the level panel title and the round-result title. The font has no "·" glyph; none of these lines use it.
 - Result: no gameplay change.
+
+## Interaction 042 — Spawn cheese, random street cheese, the cat can move cheese with R, one-time R tutorials
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Add a cheese near each spawn point and two more that spawn at random in the open street. Let the cat pick up and move cheese with R, to bait or trap rats; it should look like the cat is carrying it, like a rat does. At the start, show a box in the middle of the screen telling rats to press R to sniff, until they do; it never appears again. A similar box for the cat. The cat's spawn cheese sits just in front of it, and its box appears when the cat is in range ("press R to move").
+- Decisions (asked the student): one cheese per spawn (3 total); the five new cheeses are added on top of the per-round count every round (round 1 = 3 + 3 + 2 = 8, then +2 each round as before); R picks up and R puts down, with no pouncing while carrying and the same carry slowdown as a rat; the tutorial boxes return only after the game is closed and reopened (not saved to disk).
+- What changed:
+  - `SRBuild.BuildCheeses`: `BonusCheese_1..5` (levelMask `MPB` = 1<<8 = `SRGame.BonusCheeseBit`). 1 = right-front of Rat A's spawn (−6.8, 0.8), 2 = right-front of Rat B's (53.2, 0.8), 3 = 1.7 m straight ahead of the cat's spawn (31, −11.3). 4 and 5 have placeholder homes on the main road.
+  - `SRGame`: in multiplayer every `BonusCheese_` is always active, outside `PickMultiplayerCheeses`. After stores and the gate cheese are placed, `ServerScatterStreetCheese` moves 4 and 5 (`streetCheeseNumbers`) to random open street spots: 70% main street (road + sidewalks), 30% cross street. A spot needs at least 6 m from other cheese and spawns, 2.5 m from manholes and 2 m from store doors; a downward ray must hit ground at road/sidewalk height (not a prop top); and 0.2–0.8 m above the ground must be empty. Up to 80 tries, otherwise the cheese stays at its home (warning logged).
+  - `SRCat`: R → `RequestCarryServerRpc`. Not carrying: picks up the nearest ground cheese within `carryRange` 1.3 m that isn't inside a store (`SRCheese.SetServerCarried` + `SRRole.ServerSetCarried`, the same path rats use, so the audit, restart reset and disconnect drop all apply). Carrying: drops it 0.45 m in front of the cat, pulled back if a wall is closer, snapped to the ground ±0.4 m. Ignored during READY, after the round ends and in single player. Left click while carrying shows "PUT THE CHEESE DOWN FIRST · R", and the server also refuses a catch while carrying.
+  - `SRRole.ApplyCarry`: the carried-cheese model moves to `catCarryPos` (0, 0.30, 0.36) for the cat (the rat keeps the prefab position), so other players see the cheese in the cat's mouth.
+  - `SRHud`: the centre tutorial box (dark plate, pulsing amber top line, big "PRESS R TO SNIFF" / "PRESS R TO MOVE THE CHEESE" plus a one-line explanation). The rat's box shows from the start of play until the first R press (`SniffTaught`, written by `SRRat`); the cat's shows only while a carryable cheese is in range, until the first R press (`CatCarryTaught`, written by `SRCat`). Both are static flags, hidden during READY, ghost help, chat and the result screen. The cat's action prompt shows "R PICK UP THE CHEESE" in range and "R PUT THE CHEESE DOWN · BAIT A TRAP" while carrying. The task box reads "CARRYING CHEESE · USE IT AS BAIT". The READY-screen cat controls and the bottom key line list R.
+  - Needs `Stray Rat/Build Scene (3P)` (BonusCheese_1..5), then `CGDD/Export Trace Docs`.
+- Result: Win/loss rule unchanged (store all cheese on the field / catch both rats), with more cheese each round. New cat verb: move cheese, to bait rats into the open or pull a cheese away from the stash route. The rats' cheese count still depends on cheese the cat can now move.
+
+## Interaction 043 — Cat cheese-moving removed; only the two rat-spawn cheeses stay
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Remove the cat's move-cheese feature entirely, and cut the extra cheese down to two fixed ones next to the two rats' spawns.
+- What changed (reverses most of Interaction 042):
+  - `SRCat.cs` and `SRRole.cs` are back to the last commit: no R pick-up / put-down, no carry range, no cat carry pose, no no-pounce-while-carrying rule.
+  - `SRHud`: removed the cat's R prompts, the "CARRYING CHEESE · USE IT AS BAIT" task line, the cat's R row on the READY screen and in the key line, and the cat's centre tutorial box (`CatCarryTaught`). The rats' one-time "PRESS R TO SNIFF" box stays as it was.
+  - `SRGame`: removed the random street scatter (`ServerScatterStreetCheese`, `streetCheeseNumbers` and its helpers). `BonusCheese_` cheeses are still always active in multiplayer, on top of the per-round count.
+  - `SRBuild.BuildCheeses`: only `BonusCheese_1` (beside Rat A's spawn, −6.8, 0.8) and `BonusCheese_2` (beside Rat B's spawn, 53.2, 0.8) remain; 3–5 are gone.
+  - Multiplayer round 1 is now 3 + 2 = 5 cheese, still +2 each round.
+  - Needs `Stray Rat/Build Scene (3P)`, then `CGDD/Export Trace Docs`.
+- Result: Win/loss and verbs unchanged from before Interaction 042, apart from two more cheese per round and the rats' sniff hint.
+
+## Interaction 044 — One-time centre hint for every control
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Every control should get the same centre text box the first time it's relevant (e.g. near cheese → pick up; near a rat → catch). It disappears for good once the player has done it.
+- What changed:
+  - `SRHud`: the single "PRESS R TO SNIFF" box is now a general one-time hint system. A `Taught` set holds keys in memory only, so the hints return after the game is relaunched; `MarkTaught(key)` adds one. One box at a time, same look as before (dark plate, pulsing amber line, big key line + one explanation line). Hidden for ghosts (they have their own help panel), during READY, ghost help, chat and the result screen.
+    - Rat, in priority order (the first that applies and hasn't been done): E store the cheese (carrying, at the nest) → E go down the manhole (carrying, on a surface manhole) → E pick up the cheese (a ground cheese within 2.2 m) → E eat (food within reach) → E pull the lever (gate or store lever within reach) → E climb out (in the sewer, at a ladder, not carrying) → F pour the green spill (holding it) → hold Shift to sprint (cat within 12 m, on the surface) → hold right mouse to look around (from the start) → R sniff (from the start) → left click squeak (partner alive and more than 20 m away).
+    - Cat: left click pounce (a rat on the surface within 2.5 m) → hold Shift to sprint (a rat within 12 m) → hold right mouse to look around.
+    - How "done" is detected: pressed in `SRRat` / `SRCat` (sniff, squeak, spill, lever, pounce), or a state change watched every frame in `SRHud.PollTaught` (carrying → pickup; entering / leaving the sewer → manhole / climb; carrying → not carrying while in the sewer → store; eating; sprinting; right mouse held → look). A press counts even if it misses (e.g. a pounce that catches nothing).
+- Result: Win/loss and verbs unchanged. No scene rebuild needed.
+
+## Interaction 045 — Lighter, lower hint box
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: The tutorial box blocked the view a little and looked off-centre. Remove the yellow top line, make the background a bit more transparent, and move it a little lower.
+- What changed: `SRHud.DrawTutorial`: no amber top line (and no pulse), background alpha 0.72 → 0.5, box centre moved from 42% to 58% of the screen height (below the crosshair rather than over it). Padding above and below the text is now equal, so the two lines sit vertically centred in the box.
+- Result: no gameplay change.
+
+## Interaction 046 — Hint box: main line only, box fitted to the text
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Remove the hint box's subtitle (keep only the main hint) and make the box fit the text.
+- What changed: `SRHud.DrawTutorial` draws only the key line ("PRESS E TO PICK UP THE CHEESE" etc.). The explanation lines are still written in `PickTutorial` but no longer drawn. The box is the text size plus 20k left/right and 8k top/bottom (was +64k wide, 14k top/bottom). Still 50% dark, no border, centred at 58% of the screen height.
+- Result: no gameplay change.

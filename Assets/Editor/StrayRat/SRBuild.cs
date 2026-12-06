@@ -95,6 +95,8 @@ namespace StrayRat.EditorTools
         private const int L1 = 1 << 0, L2 = 1 << 1, L3 = 1 << 2, F1 = 1 << 3, F2 = 1 << 4, F3 = 1 << 5, MP = 1 << 6;
         // 联机后几回合才加进来的奶酪点（SRGame.MultiplayerExtraBit）
         private const int MPX = 1 << 7;
+        /// <summary>联机每回合都上场的两块额外奶酪（SRGame.BonusCheeseBit）：两只老鼠的出生点旁边各一块。</summary>
+        private const int MPB = 1 << 8;
 
         /// <summary>冰箱灰盒建在街区东边很远的地方（相机远裁面 250 米，街区里看不见它）。</summary>
         private static readonly Vector3 FridgeOrigin = new Vector3(600f, 0f, 0f);
@@ -2311,6 +2313,10 @@ namespace StrayRat.EditorTools
                 ("Cheese_12", new Vector3(33f, 0f, -11f),   MPX, 0.8f),          // 庭院东边
                 ("Cheese_13", new Vector3(-8f, 0f, -23.5f), MPX, 0.8f),          // 后巷西段路面
                 ("Cheese_14", new Vector3(57.8f, 0f, 24f),  MPX, 0.8f),          // 横街北段东侧人行道
+
+                // 联机每回合都有的两块（叠在上面那套之外）：挨着两只老鼠的出生点（出生时脸朝 +Z）。
+                ("BonusCheese_1", new Vector3(-6.8f, 0f, 0.8f),  MPB, 0.8f),     // 鼠 A 出生点右前方
+                ("BonusCheese_2", new Vector3(53.2f, 0f, 0.8f),  MPB, 0.8f),     // 鼠 B 出生点右前方
 
                 // 冰箱：y = 那一层的板顶，射线从板顶上方 0.4 米往下找。
                 ("Food_1", f + new Vector3(-5f, 0f, 0.5f),    F1, 0.4f),               // 地面

@@ -74,6 +74,7 @@ namespace StrayRat
             if (Input.GetMouseButtonDown(0) && Time.time >= _readyAt)
             {
                 _readyAt = Time.time + catchCooldown; // 本机先压冷却，HUD 立刻有反馈
+                SRHud.MarkTaught(SRHud.TutPounce);    // 中间那块「左键扑」的教学提示从此不再出现
                 RequestCatchServerRpc();
             }
         }

@@ -104,11 +104,19 @@ namespace StrayRat
             }
 
             if (Input.GetKeyDown(KeyCode.E)) TryContext();
-            if (Input.GetKeyDown(KeyCode.R)) TrySmell();
+            if (Input.GetKeyDown(KeyCode.R))
+            {
+                SRHud.MarkTaught(SRHud.TutSniff);   // 屏幕中间「按 R 嗅」的教学提示从此不再出现（直到关掉游戏）
+                TrySmell();
+            }
             if (Input.GetMouseButtonDown(0)) TrySqueak();
 
             // F：倒绿黏液。手里有才发请求；活着、当鬼魂都能倒。
-            if (Input.GetKeyDown(KeyCode.F) && _role.HasSpill) RequestPourSpillServerRpc();
+            if (Input.GetKeyDown(KeyCode.F) && _role.HasSpill)
+            {
+                SRHud.MarkTaught(SRHud.TutSpill);
+                RequestPourSpillServerRpc();
+            }
 
             // 鬼魂专属：把最近的奶酪位置报给还活着的那只老鼠（服务器负责找、负责转发）。
             // 活着的老鼠按 Q 没有任何效果 —— 侦察是死掉才换来的能力。
@@ -164,6 +172,7 @@ namespace StrayRat
                 SRStorePuzzle.NearestLever(transform.position, 1.2f, out SRStorePuzzle storeLever, out int leverIndex, out float storeLeverDist) &&
                 (nearestCheese == null || storeLeverDist < cheeseDistance))
             {
+                SRHud.MarkTaught(SRHud.TutLever);
                 RequestStoreLeverServerRpc(storeLever.Store.StoreId, leverIndex);
                 return;
             }
@@ -184,6 +193,7 @@ namespace StrayRat
             // 拉杆更近就先拉拉杆：门后的奶酪要靠两个人一起开门才拿得到。
             if (nearestLever != null && (nearestCheese == null || leverDistance < cheeseDistance))
             {
+                SRHud.MarkTaught(SRHud.TutLever);
                 nearestLever.Request();
                 return;
             }
@@ -393,6 +403,7 @@ namespace StrayRat
             if (!IsSpawned) return;
 
             _readyAtSqueak = Time.time + squeakCooldown;
+            SRHud.MarkTaught(SRHud.TutSqueak);
             RequestSqueakServerRpc();
         }
 

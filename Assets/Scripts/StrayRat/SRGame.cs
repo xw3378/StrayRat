@@ -149,6 +149,12 @@ namespace StrayRat
         /// <summary>SRCheese.levelMask 的这一位 = 只在联机后面几回合才加进来的奶酪点（Cheese_9 起）。</summary>
         public const int MultiplayerExtraBit = 1 << 7;
 
+        /// <summary>
+        /// SRCheese.levelMask 的这一位 = 联机每回合都额外上场的两块（BonusCheese_1 / _2），
+        /// 分别摆在两只老鼠的出生点旁边。它们不进「3 + 2 ×（回合 - 1）」那个按回合递增的池子，是叠在上面的。
+        /// </summary>
+        public const int BonusCheeseBit = 1 << 8;
+
         [Tooltip("联机每多一回合，场上多几块奶酪（第 1 回合 3 块）。场景里的奶酪点用完就不再加。")]
         [SerializeField] private int cheesePerRound = 2;
 
@@ -809,7 +815,7 @@ namespace StrayRat
             {
                 if (cheese == null) continue;
                 int bits = cheese.LevelMask == 0 ? MultiplayerCheeseBit : cheese.LevelMask;
-                bool on = mpPick != null ? mpPick.Contains(cheese) : (bits & mask) != 0;
+                bool on = mpPick != null ? mpPick.Contains(cheese) || IsBonusCheese(cheese) : (bits & mask) != 0;
                 // 先回原位：上一关被挪进店里、或者被抓时掉在路上的奶酪，都从头摆。
                 cheese.ServerReturnHome();
                 cheese.SetServerCollected(!on);
@@ -849,6 +855,8 @@ namespace StrayRat
             // 鸽子全部落回原地
             if (_pigeons != null) _pigeons.ServerResetAll();
         }
+
+        private static bool IsBonusCheese(SRCheese c) => c != null && c.name.StartsWith("BonusCheese_");
 
         /// <summary>联机这一回合想要几块奶酪。</summary>
         private int MultiplayerCheeseTarget() => 3 + Mathf.Max(0, cheesePerRound) * Mathf.Max(0, _round.Value - 1);

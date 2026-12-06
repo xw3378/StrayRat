@@ -178,6 +178,20 @@ namespace StrayRat
         /// <summary>这时候按键 / 鼠标不该变成游戏操作：在打字、在看鬼魂说明、或者还在开局前的 READY 页。</summary>
         public bool BlocksGameInput => _chatOpen || GhostHelpOpen || WaitingForReady;
 
+        // ── 一次性教学提示（屏幕正中）：按过一次 R 就再也不出现，直到关掉游戏 ──
+        // 每个操作一把钥匙。做过一次（不管成没成功）就记下来，之后那块提示不再出现 —— 只记在内存里，关掉游戏就忘。
+        public const string TutLook = "look", TutSniff = "sniff", TutPickup = "pickup", TutManhole = "manhole",
+            TutStore = "store", TutClimb = "climb", TutEat = "eat", TutLever = "lever", TutSpill = "spill",
+            TutSprint = "sprint", TutSqueak = "squeak", TutPounce = "pounce";
+
+        private static readonly HashSet<string> Taught = new HashSet<string>();
+
+        /// <summary>这台机器上的玩家已经做过这个操作了（SRRat / SRCat 在按键时写；其余的由 HUD 看状态变化判断）。</summary>
+        public static void MarkTaught(string key) => Taught.Add(key);
+
+        private bool _tutWasCarrying;
+        private bool _tutWasInside;
+
         // ── 吱一声的小地图（雷达） ──
         private struct Blip
         {
@@ -738,6 +752,7 @@ namespace StrayRat
             }
             DrawGhostMark(me, w, h, k, under);
             DrawSqueakMap(me, w, h, k);
+            DrawTutorial(game, me, w, h, k);
             DrawGuide(me, w, h, k);
             DrawKeyHints(me, w, h, k);
 
@@ -1235,6 +1250,7 @@ namespace StrayRat
         private void Update()
         {
             SRRole me = LocalRole();
+            PollTaught(me);
             bool canTalk = me != null && me.IsGhost;
             if (!canTalk)
             {
@@ -1818,6 +1834,132 @@ namespace StrayRat
             }
 
             return best;
+        }
+
+        /// <summary>
+        /// 不靠按键、看状态变化就能知道「做过了」的那几个：拿起奶酪、下井、存进窝、爬上来、吃东西、冲刺、右键环顾。
+        /// 每帧跑一次（Update 里），所以「上一帧还叼着、这一帧没了」这种边沿判断才可靠。
+        /// </summary>
+        private void PollTaught(SRRole me)
+        {
+            if (me == null || !me.HasRole || WaitingForReady) return;
+
+            bool inside = SRSewerAtmosphere.LocalInside;
+            if (Input.GetMouseButton(1)) MarkTaught(TutLook);
+            if (me.Sprinting) MarkTaught(TutSprint);
+
+            if (me.IsRat && !me.Caught)
+            {
+                if (me.Carrying) MarkTaught(TutPickup);
+                if (me.Eating) MarkTaught(TutEat);
+                if (inside && !_tutWasInside) MarkTaught(TutManhole);
+                if (!inside && _tutWasInside) MarkTaught(TutClimb);
+                if (_tutWasCarrying && !me.Carrying && inside) MarkTaught(TutStore);   // 在下水道里把奶酪放下了 = 存进窝
+            }
+
+            _tutWasCarrying = me.Carrying;
+            _tutWasInside = inside;
+        }
+
+        /// <summary>
+        /// 屏幕正中的一次性教学框：每个操作第一次「用得上」的时候出现，做过一次就再也不出现（直到关掉游戏）。
+        /// 一次只出一块（半透明暗底、无边线，框中心在屏幕高 58% 处），按下面的顺序挑第一个「用得上又还没教过」的 —— 眼前能做的事优先，其次是通用的操作。
+        /// 鬼魂不出这些框（变鬼魂时有单独的说明页）；READY 页 / 鬼魂说明 / 打字 / 结算时不画。
+        /// </summary>
+        private void DrawTutorial(SRGame game, SRRole me, float w, float h, float k)
+        {
+            if (game == null || !game.IsSpawned || game.Ended) return;
+            if (BlocksGameInput || me == null || !me.HasRole || me.Caught) return;
+
+            // 只出主提示那一行（PickTutorial 里的副标题不再画）。
+            if (!PickTutorial(me, out string head, out _)) return;
+
+            int headSize = Mathf.RoundToInt(40f * k);
+            Vector2 hs = Style(headSize, Ink, TextAnchor.MiddleCenter).CalcSize(new GUIContent(head));
+            // 框贴着字：左右各留 20k、上下各留 8k。
+            float padX = 20f * k, padY = 8f * k;
+            float bw = hs.x + padX * 2f;
+            float bh = hs.y + padY * 2f;
+            // 放在准星下面一点（屏幕高 58% 处为框中心），不挡正前方的视线。
+            var box = new Rect((w - bw) * 0.5f, h * 0.58f - bh * 0.5f, bw, bh);
+
+            // 只有一块半透明暗底（比任务框淡），没有顶上那道线。
+            GUI.color = new Color(0.04f, 0.04f, 0.035f, 0.5f);
+            GUI.DrawTexture(box, Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            Text(w * 0.5f, box.y + padY, head, headSize, Accent);
+        }
+
+        /// <summary>挑这一刻该出哪一块。返回 false = 什么都不出。</summary>
+        private bool PickTutorial(SRRole me, out string head, out string sub)
+        {
+            head = sub = null;
+            Vector3 pos = me.transform.position;
+            bool inside = SRSewerAtmosphere.LocalInside;
+
+            bool Want(string key, bool when, string h, string s, out string oh, out string os)
+            {
+                oh = h; os = s;
+                return when && !Taught.Contains(key);
+            }
+
+            if (me.IsCat)
+            {
+                SRRole prey = NearestRole(pos, false);
+                float preyD = prey != null && prey.transform.position.y > -1f ? Vector3.Distance(prey.transform.position, pos) : float.MaxValue;
+
+                if (Want(TutPounce, preyD < 2.5f, "LEFT CLICK  TO POUNCE", "CATCH THE RAT RIGHT IN FRONT OF YOU", out head, out sub)) return true;
+                if (Want(TutSprint, preyD < 12f, "HOLD  SHIFT  TO SPRINT", "FAST BUT IT USES STAMINA", out head, out sub)) return true;
+                if (Want(TutLook, true, "HOLD  RIGHT MOUSE  TO LOOK AROUND", "", out head, out sub)) return true;
+                return false;
+            }
+
+            if (!me.IsRat) return false;
+
+            // ── 眼前能做的事 ──
+            SRCheeseStash stash = SRCheeseStash.Active;
+            bool atStash = stash != null && Vector3.Distance(stash.transform.position, pos) <= stash.StoreRadius;
+            SRManhole hole = SRManhole.Nearest(pos, 2.2f);
+            SRCheese cheese = NearestCheese(pos);
+            bool nearCheese = cheese != null && Vector3.Distance(cheese.transform.position, pos) < 2.2f;
+            bool nearFood = !me.Carrying && SRFood.Nearest(pos, 1.9f) != null;
+            bool nearLever = SRStorePuzzle.NearestLever(pos, 1.2f, out _, out _, out _);
+            if (!nearLever)
+            {
+                foreach (Interactable lever in FindObjectsOfType<Interactable>())
+                {
+                    if (lever != null && Vector3.Distance(lever.transform.position, pos) <= 1.8f) { nearLever = true; break; }
+                }
+            }
+
+            if (Want(TutStore, me.Carrying && atStash, "PRESS  E  TO STORE THE CHEESE", "EVERY CHEESE IN THE NEST COUNTS FOR THE RATS", out head, out sub)) return true;
+            if (Want(TutManhole, me.Carrying && !inside && hole != null && !hole.IsExit,
+                    "PRESS  E  TO GO DOWN THE MANHOLE", "THE NEST IS IN THE SEWER  ·  THE CAT CAN'T FOLLOW", out head, out sub)) return true;
+            if (Want(TutPickup, !me.Carrying && nearCheese, "PRESS  E  TO PICK UP THE CHEESE", "THEN TAKE IT DOWN A MANHOLE TO THE NEST", out head, out sub)) return true;
+            if (Want(TutEat, nearFood, "PRESS  E  TO EAT", "REFILLS STAMINA AND RAISES YOUR MAX", out head, out sub)) return true;
+            if (Want(TutLever, nearLever, "PRESS  E  TO PULL THE LEVER", "BOTH LEVERS DOWN AT ONCE OPENS THE DOOR", out head, out sub)) return true;
+            if (Want(TutClimb, inside && !me.Carrying && hole != null && hole.IsExit, "PRESS  E  TO CLIMB OUT", "BACK UP TO THE STREET", out head, out sub)) return true;
+            if (Want(TutSpill, me.HasSpill, "PRESS  F  TO POUR THE GREEN SPILL", "THE CAT GETS STUCK IN IT", out head, out sub)) return true;
+
+            // ── 有危险 / 有队友时才用得上 ──
+            SRRole cat = NearestRole(pos, true);
+            bool catNear = !inside && cat != null && Vector3.Distance(cat.transform.position, pos) < 12f;
+            if (Want(TutSprint, catNear, "HOLD  SHIFT  TO SPRINT", "RUN FROM THE CAT  ·  USES STAMINA", out head, out sub)) return true;
+
+            // ── 通用：开局就教 ──
+            if (Want(TutLook, true, "HOLD  RIGHT MOUSE  TO LOOK AROUND", "", out head, out sub)) return true;
+            if (Want(TutSniff, true, "PRESS  R  TO SNIFF", "A YELLOW SCENT TRAIL POINTS TO THE NEAREST CHEESE", out head, out sub)) return true;
+
+            SRRole partner = null;
+            foreach (SRRole r in _roles)
+            {
+                if (r != null && r != me && r.IsRat && !r.Caught) { partner = r; break; }
+            }
+            bool partnerFar = partner != null && Vector3.Distance(partner.transform.position, pos) > 20f;
+            if (Want(TutSqueak, partnerFar, "LEFT CLICK  TO SQUEAK", "EVERYONE SEES WHERE YOU ARE  ·  THE CAT TOO", out head, out sub)) return true;
+
+            return false;
         }
 
         private void DrawKeyHints(SRRole me, float w, float h, float k)
