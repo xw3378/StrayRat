@@ -162,6 +162,9 @@ namespace StrayRat
 
         public override void OnNetworkSpawn()
         {
+            // 脚步 / 跑步 / 趟水声（每台机器各自放，按这个角色的网络状态和位置判断）。
+            if (GetComponent<SRMoveAudio>() == null) gameObject.AddComponent<SRMoveAudio>();
+
             _role.OnValueChanged += HandleRoleChanged;
             _caught.OnValueChanged += HandleCaughtChanged;
             _carrying.OnValueChanged += HandleCarryingChanged;
@@ -364,6 +367,7 @@ namespace StrayRat
             // 所以客户端即使按住 Shift 也没有权力自己变快。
             bool canSprint = _sprintWanted
                              && !_caught.Value
+                             && !_carrying.Value      // 叼着奶酪冲刺不了（SRMover 里还要再慢 25%）
                              && !_eating.Value
                              && !_stuck.Value
                              && HasRole

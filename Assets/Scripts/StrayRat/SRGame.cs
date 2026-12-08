@@ -525,7 +525,7 @@ namespace StrayRat
             else _scoreB.Value++;
 
             _cheeseLeft.Value = Mathf.Max(0, _cheeseLeft.Value - 1);
-            CheeseStoredClientRpc(rat.RoleLabel, _cheeseLeft.Value);
+            CheeseStoredClientRpc(rat.RoleLabel, _cheeseLeft.Value, stash.transform.position);
 
             Debug.Log("[SR] " + rat.RoleLabel + " 把奶酪存进下水道，剩余 " + _cheeseLeft.Value);
 
@@ -1039,32 +1039,36 @@ namespace StrayRat
         [ClientRpc]
         private void SqueakClientRpc(ulong ratClientId, Vector3 position, string label)
         {
+            PlaySqueakSound(position);
+
+            SRHud hud = SRHud.Instance;
+            if (hud != null) hud.OnSqueak(ratClientId, position, label);
+        }
+
+        /// <summary>吱一声的声音本身（左键吱、存奶酪进窝都用）。</summary>
+        private static void PlaySqueakSound(Vector3 position)
+        {
             if (!_squeakClipLoaded)
             {
                 _squeakClipLoaded = true;
-                _squeakClip = Resources.Load<AudioClip>("StrayRat/RatSqueak");
+                _squeakClip = Resources.Load<AudioClip>("StrayRat/Audio/RatSqueak");   // 按听感调过响度的版本（原 mp3 太轻）
                 if (_squeakClip == null) Debug.LogWarning("[SR] 找不到 Resources/StrayRat/RatSqueak");
             }
 
             if (_squeakClip != null)
             {
-                // 半 3D：离得近听得出方向，离得远也一定听得见（小地图本来就告诉了所有人）。
+                // 半 3D：离得近听得出方向，离得远也一定听得见。
                 var go = new GameObject("RatSqueak");
                 go.transform.position = position + Vector3.up * 0.15f;
                 var src = go.AddComponent<AudioSource>();
                 src.clip = _squeakClip;
                 src.spatialBlend = 0.55f;
-                src.rolloffMode = AudioRolloffMode.Linear;
-                src.minDistance = 3f;
-                src.maxDistance = 60f;
+                SRAudio.AlertRolloff(src, 60f);
                 src.volume = 1f;
                 src.pitch = Random.Range(0.94f, 1.08f);
                 src.Play();
                 Destroy(go, _squeakClip.length / Mathf.Max(0.5f, src.pitch) + 0.1f);
             }
-
-            SRHud hud = SRHud.Instance;
-            if (hud != null) hud.OnSqueak(ratClientId, position, label);
         }
 
         // ── 店门 ───────────────────────────────────────────────────────
@@ -1309,19 +1313,30 @@ namespace StrayRat
         [ClientRpc]
         private void CheesePickedClientRpc(ulong ratClientId)
         {
-            SRHud hud = SRHud.Instance;
-            if (hud == null) return;
-
             NetworkManager manager = NetworkManager.Singleton;
             bool mine = manager != null && manager.LocalClientId == ratClientId;
+
+            // 叼起奶酪：「啊呜」一口。自己听 2D，别人在那只老鼠身上听 3D（12 米内）。
+            foreach (SRRole role in FindObjectsOfType<SRRole>())
+            {
+                if (role == null || !role.IsRat || role.OwnerClientId != ratClientId) continue;
+                SRAudio.PlayAt("Nom", role.transform.position + Vector3.up * 0.15f, SRAudio.NomVolume, 12f, mine);
+                break;
+            }
+
+            SRHud hud = SRHud.Instance;
+            if (hud == null) return;
 
             // 猫也要知道「有人叼着奶酪在跑」—— 那是最好的出手时机。
             hud.Toast(mine ? "CHEESE PICKED UP  ·  TAKE IT TO THE SEWER" : "A RAT HAS THE CHEESE", SRHud.AlertKind.Good);
         }
 
         [ClientRpc]
-        private void CheeseStoredClientRpc(string label, int left)
+        private void CheeseStoredClientRpc(string label, int left, Vector3 stashPosition)
         {
+            // 存进窝里：吱一声，所有人都听得到（和左键吱一样的声音、一样远），但小地图不亮 —— 只有声音。
+            PlaySqueakSound(stashPosition);
+
             SRHud hud = SRHud.Instance;
             if (hud != null) hud.Toast("CHEESE STORED  ·  " + left + " LEFT", SRHud.AlertKind.Good);
         }
@@ -1347,6 +1362,19 @@ namespace StrayRat
         [ClientRpc]
         private void RatCaughtClientRpc(Vector3 position, ulong ratClientId, ulong catClientId, float ghostFor)
         {
+            // 被抓的那只老鼠惨叫一声：所有人都听得到（40 米内，隔着地面会小很多），比普通吱声响。
+            {
+                NetworkManager nm = NetworkManager.Singleton;
+                bool mine = nm != null && nm.LocalClientId == ratClientId;
+                SRAudio.PlayAt("RatKilled", position + Vector3.up * 0.15f, SRAudio.RatKilledVolume, 40f, mine, alert: true);
+            }
+
+            // 玩家猫每一扑都已经在 SRCat 里嚎过了；单人的猫 bot 没有「扑」这一下，抓到时在这里嚎。
+            if (catClientId == SRCatBot.BotClientId)
+            {
+                SRAudio.PlayAt("CatYowl", position + Vector3.up * 0.3f, SRAudio.YowlVolume, 32f, false, alert: true);
+            }
+
             SRHud hud = SRHud.Instance;
             if (hud != null) hud.OnRatCaught(ratClientId, ghostFor);
         }

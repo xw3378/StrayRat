@@ -76,7 +76,19 @@ namespace StrayRat
                 _readyAt = Time.time + catchCooldown; // 本机先压冷却，HUD 立刻有反馈
                 SRHud.MarkTaught(SRHud.TutPounce);    // 中间那块「左键扑」的教学提示从此不再出现
                 RequestCatchServerRpc();
+
+                // 扑出去：0.2 秒、1.5 倍速往前冲（SRMover.Lunge）。
+                SRMover mover = GetComponent<SRMover>();
+                if (mover != null) mover.Lunge();
             }
+        }
+
+        private float _serverYowlAt;
+
+        [ClientRpc]
+        private void PounceClientRpc(Vector3 position)
+        {
+            SRAudio.PlayAt("CatYowl", position + Vector3.up * 0.3f, SRAudio.YowlVolume, 32f, IsOwner, alert: true);
         }
 
         [ServerRpc]
@@ -87,6 +99,15 @@ namespace StrayRat
             // 三条校验，对应作业里 Request 那一页：是不是猫、冷却过了没、老鼠在不在范围内。
             if (!_role.IsCat || _role.Caught || _role.Stuck) return;
             if (Time.time < _serverReadyAt) return;
+
+            // 每一扑都嚎一声（扑空也嚎），所有人都听得到。服务器自己限一下频率，改客户端也刷不了屏。
+            SRGame yowlGame = SRGame.Instance;
+            bool live = yowlGame == null || (!yowlGame.WaitingReady && !yowlGame.Ended);
+            if (live && Time.time >= _serverYowlAt)
+            {
+                _serverYowlAt = Time.time + 0.9f;
+                PounceClientRpc(transform.position);
+            }
 
             SRRole best = null;
             float bestDistance = catchRange;

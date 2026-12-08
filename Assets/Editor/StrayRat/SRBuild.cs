@@ -1022,16 +1022,8 @@ namespace StrayRat.EditorTools
             SetRef(stash, "glow", stashLight);
 
             // ── 水声：两头各一个 3D 循环源，走近才听得见 ──
-            AudioClip loop = AssetDatabase.LoadAssetAtPath<AudioClip>(SewerLoopPath);
-            if (loop != null)
-            {
-                AddWaterAudio("Sewer_WaterLoop_A", new Vector3(SewerXMin + 16f, SewerFloorY + 0.5f, 0f), loop);
-                AddWaterAudio("Sewer_WaterLoop_B", new Vector3(SewerXMax - 16f, SewerFloorY + 0.5f, 0f), loop);
-            }
-            else
-            {
-                Debug.LogWarning("[SR] 找不到水流声：" + SewerLoopPath);
-            }
+            // 下水道的声音不再建在场景里：环境声（Resources/StrayRat/Audio/SewerAmbience）由 SRAudio 在玩家进下水道时播放，
+            // 原来的两处水流循环和随机滴水都不要了。
 
             // ── 水里的漂浮物：几块木板/碎砖，给水面一点尺度感 ──
             var random = new System.Random(4242);
@@ -1066,26 +1058,7 @@ namespace StrayRat.EditorTools
                 BuildManholeSteam(SewerHoleB, steamMat);
             }
 
-            // ── 滴水声：随机在管廊里响一声 ──
-            // 循环水声是「一直在流」，滴水才是「这地方有顶、有水、很深」。
-            AudioClip dripClip = AssetDatabase.LoadAssetAtPath<AudioClip>(SewerDripPath);
-            if (dripClip != null)
-            {
-                var dripGo = new GameObject("Sewer_Drip");
-                var dripSrc = dripGo.AddComponent<AudioSource>();
-                dripSrc.clip = dripClip;
-                dripSrc.spatialBlend = 1f;
-                dripSrc.rolloffMode = AudioRolloffMode.Linear;
-                dripSrc.minDistance = 2f;
-                dripSrc.maxDistance = 24f;
-                dripSrc.volume = 0.6f;
-                dripSrc.playOnAwake = false;
-                dripGo.AddComponent<SRSewerDrip>().Configure(dripSrc);
-            }
-            else
-            {
-                Debug.LogWarning("[SR] 找不到滴水声：" + SewerDripPath);
-            }
+            // （滴水声已去掉：下水道只用 SRAudio 的那一条环境声。）
         }
 
         /// <summary>墙脚的湿痕与锈迹：让「水有多高」看得出来，也让墙不再是一块干净的板。</summary>
@@ -2314,9 +2287,12 @@ namespace StrayRat.EditorTools
                 ("Cheese_13", new Vector3(-8f, 0f, -23.5f), MPX, 0.8f),          // 后巷西段路面
                 ("Cheese_14", new Vector3(57.8f, 0f, 24f),  MPX, 0.8f),          // 横街北段东侧人行道
 
-                // 联机每回合都有的两块（叠在上面那套之外）：挨着两只老鼠的出生点（出生时脸朝 +Z）。
-                ("BonusCheese_1", new Vector3(-6.8f, 0f, 0.8f),  MPB, 0.8f),     // 鼠 A 出生点右前方
-                ("BonusCheese_2", new Vector3(53.2f, 0f, 0.8f),  MPB, 0.8f),     // 鼠 B 出生点右前方
+                // 联机每回合都有的两块（叠在上面那套之外）：教学用，挨着两只老鼠的出生点。
+                // 出生时脸朝 +Z（正对马路对面），奶酪放在右手边 3 米、往路中间 0.9 米：
+                // 偏离正前方约 73°，比镜头的半个水平视角（72° 竖直 FOV，16:9 约 52°，21:9 约 60°）大一点，
+                // 一出生看不见；按住右键往右转一点就看到 —— 同时视线顺着主街往东，整排店面都进画面。
+                ("BonusCheese_1", new Vector3(-5.0f, 0f, -0.6f), MPB, 0.8f),     // 鼠 A 出生点（-8, -1.5）右手边
+                ("BonusCheese_2", new Vector3(55.0f, 0f, -0.6f), MPB, 0.8f),     // 鼠 B 出生点（52, -1.5）右手边
 
                 // 冰箱：y = 那一层的板顶，射线从板顶上方 0.4 米往下找。
                 ("Food_1", f + new Vector3(-5f, 0f, 0.5f),    F1, 0.4f),               // 地面

@@ -327,7 +327,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 2833611976
+  GlobalObjectIdHash: 188785532
   InScenePlacedSourceGlobalObjectIdHash: 0
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
@@ -412,7 +412,7 @@ MonoBehaviour:
   catAcceleration: 12
   catTurnMultiplier: 0.8
   ghostSpeedMultiplier: 1.1
-  carrySpeedMultiplier: 0.82
+  carrySpeedMultiplier: 0.75
   lookSensitivity: 2.6
   gravity: -22
   playerCamera: {fileID: 3644769771667459577}
@@ -440,6 +440,7 @@ MonoBehaviour:
   interactRange: 1.8
   soundInterval: 0.45
   soundHearRange: 18
+  walkHearFraction: 0.5
   smellCooldown: 6
   smellSeconds: 1.4
   scentColor: {r: 1, g: 0.92, b: 0.35, a: 0.9}

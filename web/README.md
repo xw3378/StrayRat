@@ -19,6 +19,15 @@ One computer runs a small server. Everyone else on the same Wi-Fi opens a link i
 
 Leave the black server window open while you play. Close it (or press Ctrl+C) to stop.
 
+## Playing over the internet (players not on your Wi-Fi)
+
+1. One-time: install cloudflared with `winget install --id Cloudflare.cloudflared`.
+2. Build the web version as above (**Stray Rat → Build Web (WebGL)**).
+3. Double-click **`start-online.bat`**. It starts the server and prints a link like `https://some-random-words.trycloudflare.com`.
+4. Open that link yourself, click **HOST**, and send the invite link to the other players.
+
+The link works only while that window and the server window stay open and the computer stays awake. Each run gives a new link.
+
 ## Good to know
 
 - **Keep the host's tab in front.** The host's browser runs the game for everyone; browsers pause hidden tabs, which pauses everyone.

@@ -53,7 +53,7 @@
     fetch("/api/info", { cache: "no-store" }).then(r => r.json()).then(info => {
       const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
       const addr = local && info.addresses.length ? info.addresses[0].address + ":" + info.port : location.host;
-      const url = "http://" + addr + "/?join=" + code;
+      const url = (local ? "http:" : location.protocol) + "//" + addr + "/?join=" + code;
       document.getElementById("link").textContent = url;
       document.getElementById("invite").style.display = "";
       const copy = document.getElementById("copy");

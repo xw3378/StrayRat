@@ -8,6 +8,9 @@
 // @tune CatAcceleration:float:4-60:猫加速度（米/秒²），比老鼠小，急转时会被甩开
 // @tune CatTurnMultiplier:float:0.3-1:猫转视角的速度倍率（老鼠为 1），越小猫转身越慢
 // @tune GhostSpeedMultiplier:float:0.5-2:被抓住后幽灵状态的移速倍率
+// @tune CarrySpeedMultiplier:float:0.4-1:叼着奶酪时的移速倍率（0.75 = 慢 25%），叼着时也不能冲刺
+// @tune PounceBoost:float:1-6:猫扑的时候往前冲的速度倍率（3.5 = 平时的 3.5 倍）
+// @tune PounceSeconds:float:0.05-1:猫扑往前冲持续多久（秒）
 // @tune LookSensitivity:float:0.5-6:按住右键时的转视角灵敏度（度/像素）
 // @tune Gravity:float:-40--5:重力加速度（米/秒²）
 // @tune RatRadius:float:0.05-0.2:老鼠碰撞半径（米）。比店门虚掩的缝窄，钻得进去
@@ -56,8 +59,26 @@ namespace StrayRat
         [Tooltip("幽灵状态移速倍率。")]
         [SerializeField] private float ghostSpeedMultiplier = 1.1f;
 
-        [Tooltip("叼着奶酪时的移速倍率。比平时慢，猫才有机会在去下水道的路上截住这只老鼠。")]
-        [SerializeField] private float carrySpeedMultiplier = 0.82f;
+        [Tooltip("叼着奶酪时的移速倍率（0.75 = 慢 25%）。叼着的时候也冲刺不了（SRRole）。猫才有机会在去下水道的路上截住这只老鼠。")]
+        [SerializeField] private float carrySpeedMultiplier = 0.75f;
+
+        [Tooltip("猫扑：往前冲的速度 = 当前移速 × 这个倍率。3.5 × 0.12 秒：走路时冲出约 1.3 米、冲刺时约 2 米 —— 短而猛，看得出是一扑。")]
+        [SerializeField] private float pounceBoost = 3.5f;
+
+        [Tooltip("猫扑往前冲持续多久（秒）。")]
+        [SerializeField] private float pounceSeconds = 0.05f;
+
+        private float _lungeUntil;
+        private float _lungeSpeed;
+
+        /// <summary>本机的猫扑了一下：接下来 pounceSeconds 秒朝正前方以 1.5 倍移速冲出去（站着不动也冲）。</summary>
+        public void Lunge()
+        {
+            if (!IsOwner) return;
+            if (_role != null && (_role.Stuck || _role.Eating)) return;
+            _lungeSpeed = CurrentSpeed * pounceBoost;
+            _lungeUntil = Time.time + pounceSeconds;
+        }
 
         [Tooltip("按住右键转视角的灵敏度（度/像素）。")]
         [SerializeField] private float lookSensitivity = 2.6f;
@@ -204,6 +225,13 @@ namespace StrayRat
             float accel = isCat ? catAcceleration : ratAcceleration;
             Vector3 targetVelocity = move * speed;
             if (_role != null && (_role.Eating || _role.Stuck)) _planarVelocity = Vector3.zero;
+            else if (Time.time < _lungeUntil)
+            {
+                // 扑：这一小段时间不管 WASD，直接朝正前方冲。
+                Vector3 fwd = transform.forward;
+                fwd.y = 0f;
+                _planarVelocity = fwd.normalized * _lungeSpeed;
+            }
             else _planarVelocity = Vector3.MoveTowards(_planarVelocity, targetVelocity, accel * Time.deltaTime);
 
             if (_controller != null && _controller.enabled)

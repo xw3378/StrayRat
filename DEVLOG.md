@@ -545,3 +545,65 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: Remove the hint box's subtitle (keep only the main hint) and make the box fit the text.
 - What changed: `SRHud.DrawTutorial` draws only the key line ("PRESS E TO PICK UP THE CHEESE" etc.). The explanation lines are still written in `PickTutorial` but no longer drawn. The box is the text size plus 20k left/right and 8k top/bottom (was +64k wide, 14k top/bottom). Still 50% dark, no border, centred at 58% of the screen height.
 - Result: no gameplay change.
+
+## Interaction 047 — Tutorial cheese starts just off screen, so the first move is to look around
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Move each rat's tutorial cheese just out of view at spawn, so the player has to learn right-click look to find it. Turning towards the middle of the road should reveal it, which also points the camera down the street at the shops.
+- What changed: `SRBuild.BuildCheeses`: `BonusCheese_1` moves from (−6.8, 0.8) to (−5.0, −0.6); `BonusCheese_2` moves from (53.2, 0.8) to (55.0, −0.6). Each is now 3 m to the right of its rat's spawn and 0.9 m towards the road's centre line, about 73° off the spawn facing (+Z). The player camera's half horizontal view is about 52° at 16:9 and 60° at 21:9, so the cheese is out of sight at spawn. A short turn right with right mouse brings it into view, with the camera looking east along the main street and its row of shops. The cheese's own light may still glow at the screen edge, which serves as a hint. The existing "HOLD RIGHT MOUSE TO LOOK AROUND" hint is unchanged.
+- Needs `Stray Rat/Build Scene (3P)`, then `CGDD/Export Trace Docs`.
+- Result: Win/loss and verbs unchanged.
+
+## Interaction 048 — Sound pass: music, sewer ambience, footsteps, nom, scurry, yowl; walking is quieter to the cat
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Use the supplied sounds: rat_scurry when a rat goes down into the sewer; sewer.mp3 as the sewer ambience, replacing the old sewer audio; walking-fast-in-water when players move in the sewer; nom when a rat picks up cheese; rat_running when a rat sprints; cat_walking when the cat walks, which rats can hear when it's near; cat_yowl_hiss when the cat attacks; background music before the round, fading when it begins. Sprinting should make rats more noticeable to the cat than walking. Volumes should be sensible: music quietest, walking below running, short actions loudest. When asked, the student chose: walking is heard within half the range of sprinting; the yowl plays on every pounce; music plays on the title and READY screens.
+- Audio preparation (`Assets/Resources/StrayRat/Audio/`, all .ogg, levelled to about −18 dBFS active loudness so the code's volumes set the order): `CatYowl` = the 0.75–2.0 s burst of the yowl/hiss (1.25 s, to fit the 1.2 s pounce cooldown); `RatScurry` 2.3 s; `Nom` 0.66 s; `RatRunningLoop` 8.1 s stitched from the four gap-free bursts of rat_running; `CatWalkLoop` 7.35 s, denoised (high-pass, FFT denoise, gate) and boosted about 30 dB, since the original steps were barely above the hiss; `SewerWadeLoop` 10 s; `SewerAmbience` 90 s; `MenuMusic` 75 s. All loops have a crossfaded seam (checked: no jump at the wrap). New editor `SRAudioImport`: music and sewer ambience stream; the rest decompress on load.
+- What changed:
+  - New `SRAudio` (persistent, created at startup): clip loading, `PlayAt` one-shots (2D for the player who did it, 3D for others, cut to 12% through the ground between street and sewer). Menu music at 0.28 on the title screen and READY screen, fading out over 3 s when the round starts and back in (resuming) at the next READY screen. Sewer ambience at 0.42, only while the local player is in the sewer, with 0.8 s fades. Disables the scene's old `Sewer_WaterLoop_*` sources and `SRSewerDrip`.
+  - New `SRMoveAudio` (added to every player by `SRRole.OnNetworkSpawn`): cat walk loop at 0.5 while the cat moves (pitch 1.25 when sprinting), heard within 14 m; rat run loop at 0.7 while sprinting on the street; wading loop at 0.55 (×1.25 and pitch 1.2 when sprinting) while moving in the sewer, both heard within 18 m. Ghosts make no footsteps. Your own footsteps are 2D at 55%; others' are 3D with linear fall-off.
+  - `SRGame.CheesePickedClientRpc`: Nom (0.8) at the rat. `RatCaughtClientRpc`: yowl when the single-player cat bot catches.
+  - `SRRat`: Scurry (0.95) on every trip down a manhole (`ScurryClientRpc`; not when climbing out). Awareness: `walkHearFraction` 0.5, so walking footsteps reach the cat only within 9 m; sprinting or carrying cheese keeps the full 18 m (the louder ping was already there).
+  - `SRCat`: `PounceClientRpc` plays the yowl (1.0) on every pounce, hit or miss, rate-limited on the server to once per 0.9 s, and not during READY or after the round ends.
+  - `SRBuild`: no longer builds the sewer water loops or the drip emitter.
+- Needs `Stray Rat/Build Scene (3P)` to remove the old sewer sources from the scene (they are already muted at runtime), then `CGDD/Export Trace Docs`.
+- Result: Win/loss unchanged. Verb change: walking is now a real way to sneak, and rats can hear the cat's steps coming.
+
+## Interaction 049 — Rat walk and new cat walk sounds, store squeak, death cry, pounce lunge, slower carrying, volume check
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: The rat squeaks when it stores cheese (sound only, no map). The scurry down a manhole is too loud; make it the same as running. Use rat_walking for walking rats and replace the cat walking sound with the new cat_walking. The cat gets a 50% speed boost for 0.2 s when it attacks. Carrying cheese reduces a rat's speed by 25%. Play rat_killed when a rat is caught, louder than the normal squeak. No sound should be too loud. When asked, the student chose: everyone hears the store squeak, like a left-click squeak; the pounce is a short forward lunge even from standing; carrying rats move at 75% of walking speed and cannot sprint.
+- Audio: `RatWalkLoop` (2.4 s), new `CatWalkLoop` (2.2 s, replaces the earlier one) and `RatKilled` (1.4 s, raised from a very quiet original), all levelled to the same −18 dBFS as Interaction 048, with crossfaded loop seams.
+- What changed:
+  - `SRAudio`: `RatWalkVolume` 0.45 (between cat walk and running), `ScurryVolume` 0.95 → 0.7 (= `RatRunVolume`), `RatKilledVolume` 0.95.
+  - `SRMoveAudio`: rats walking on the street play `RatWalkLoop`, heard within 9 m (`RatWalkHearRange`, the same distance at which the cat now notices walking footsteps). Sprinting still plays the running loop; the sewer still plays the wading loop.
+  - `SRGame`: `CheeseStoredClientRpc` now carries the nest position and plays the squeak there for everyone (`PlaySqueakSound`, shared with the left-click squeak), without the minimap. `RatCaughtClientRpc` plays `RatKilled` at the caught rat for everyone within 40 m (quieter through the ground).
+  - `SRMover`: `Lunge()`. For `pounceSeconds` 0.2 s, the cat moves straight ahead at its current speed × `pounceBoost` 1.5, ignoring WASD (about 1 m, even from standing). `SRCat` calls it on every pounce. `carrySpeedMultiplier` 0.82 → 0.75 (script and `CMPlayer.prefab`).
+  - `SRRole`: the server refuses sprinting while carrying cheese.
+  - Volume check: every sound measured at its in-game level. The new set spans −29 dB (music) to −18 dB (yowl). `SRPigeons.cooVolume` 0.75 → 0.35: the coo was the loudest thing in the game and peaked above full scale. The existing `RatSqueak.mp3` is very quiet (about −38 dB), so the death cry is well above it.
+- Result: Win/loss unchanged. Carrying cheese is slower and can't be sprinted, so the cat has a better chance to intercept; the pounce reaches about 1 m further. No scene rebuild needed; run `CGDD/Export Trace Docs`.
+
+## Interaction 050 — Volumes set by perceived loudness; alert sounds carry, ambience sits underneath
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: The squeak is too quiet, the ambience (sewer water, walking) is too loud, and the pigeon flap and coo are too quiet. Any sound that alerts other players should be loud enough to notice.
+- Cause: earlier levels were set by RMS × AudioSource volume. That ignores how the ear weights frequencies (a short, high squeak seems quieter than its RMS), that continuous sounds seem louder than brief ones at the same level, and 3D fall-off: every source used linear roll-off from 1.5–2 m, so a pigeon 12 m away played at half volume. Measured with K-weighting, the squeak was about −35 LUFS while the sewer water and footsteps were about −18, as loud as the yowl.
+- What changed:
+  - Every sound is levelled in the file itself by perceived loudness (LUFS: momentary max for one-shots, integrated for loops; peaks limited to −1 dBFS, with loop seams preserved). Alerts: RatKilled and CatYowl −12; RatSqueak −14; CanClank, SprayAlarm −15; PigeonFlap, PigeonCoo −16; PesticideSpray −17. Feedback: Nom −18, RatScurry −19. Footsteps: RatRunningLoop −24, CatWalkLoop −25, SewerWadeLoop −27, RatWalkLoop −28. MenuMusic −27, SewerAmbience −33. All are in `Resources/StrayRat/Audio/` (new levelled copies of the squeak, can, spray and pigeon sounds; the original mp3s are untouched but no longer loaded).
+  - `SRAudio`: volume constants are now 1.0 trims (the files carry the levels); `WadeVolume` 0.8 for walking (×1.25 = 1 when sprinting). New `AlertRolloff`: a custom curve, full volume for the first 20% of the range, about 60% at half range and 0 at the edge. `PlayAt(..., alert)` uses it for the death cry (40 m) and the yowl (32 m).
+  - The curve is also used by the squeak and store squeak (`SRGame`, 60 m, still half 2D), cans (26 m), spray and alarm (`SRStorePuzzle`, 20 / 24 m), pigeon coo and flap (`SRPigeons`, 32 / 36 m) and the cat's footsteps as heard by rats (`SRMoveAudio`). Other footsteps stay linear.
+  - `SRMoveAudio.SelfScale` 0.55 → 0.45: your own footsteps are always in your ears, so they sit lower.
+  - `SRStorePuzzle.alarmVolume` 0.55 → 1, `SRPigeons.cooVolume` → 1, flap 0.9 → 1 (the files now set the level).
+- Result: no gameplay change. Run `CGDD/Export Trace Docs`.
+
+## Interaction 051 — Faster, shorter pounce
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: The pounce isn't noticeable enough; make it faster and shorter.
+- What changed: `SRMover.pounceBoost` 1.5 → 3.5, `pounceSeconds` 0.2 → 0.12 (the prefab doesn't override them). From a walk (3.1 m/s) the cat now shoots about 1.3 m forward in 0.12 s, about 0.9 m further than walking would carry it (before: about 0.9 m over 0.2 s, only about 0.3 m extra). From a sprint (4.65 m/s), about 2 m.
+- Result: Win/loss and verbs unchanged; the pounce reaches further and reads as a lunge.

@@ -4,7 +4,8 @@
 // @tune PickupRange:float:0.5-4:收奶酪判定距离（米）
 // @tune InteractRange:float:0.5-5:拉杆判定距离（米）
 // @tune SoundInterval:float:0.2-2:脚步声上报间隔（秒），越小猫听得越勤
-// @tune SoundHearRange:float:5-40:猫能听见的范围（米），超出服务器不转发
+// @tune SoundHearRange:float:5-40:猫能听见冲刺 / 叼奶酪脚步的范围（米），超出服务器不转发
+// @tune WalkHearFraction:float:0.1-1:普通走路的脚步只在 SoundHearRange × 这个比例内被猫听到（0.5 = 一半距离），潜行比冲刺安全
 // @tune SmellCooldown:float:2-20:嗅觉冷却（秒）
 // @tune SmellSeconds:float:0.5-3:气味线显示时间（秒）
 // @tune TrailScreenHeight:float:0.05-0.5:气味线起点在屏幕上的高度（0 底 1 顶），起点贴地在脚前
@@ -40,6 +41,10 @@ namespace StrayRat
 
         [Tooltip("猫能听见的范围（米）。服务器用双方真实坐标判定，客户端说了不算。")]
         [SerializeField] private float soundHearRange = 18f;
+
+        [Tooltip("普通走路时，猫只在 soundHearRange × 这个比例内听得到（冲刺 / 叼着奶酪用整个 soundHearRange）。")]
+        [Range(0.1f, 1f)]
+        [SerializeField] private float walkHearFraction = 0.5f;
 
         [Tooltip("嗅觉冷却（秒）。")]
         [SerializeField] private float smellCooldown = 6f;
@@ -260,8 +265,17 @@ namespace StrayRat
             SRGame game = SRGame.Instance;
             if (game == null) return;
 
+            // 往下钻（不是从下水道爬出来）：窸窸窣窣一声，所有人都听得到（自己 2D，别人在井盖那里 3D）。
+            if (!manhole.IsExit) ScurryClientRpc(manhole.transform.position);
+
             game.ServerTeleport(_role, manhole.TargetPosition, manhole.TargetYaw);
             Debug.Log("[SR] " + _role.RoleLabel + " 走 " + manhole.Label + " → " + manhole.TargetPosition);
+        }
+
+        [ClientRpc]
+        private void ScurryClientRpc(Vector3 manholePosition)
+        {
+            SRAudio.PlayAt("RatScurry", manholePosition + Vector3.up * 0.1f, SRAudio.ScurryVolume, 16f, IsOwner);
         }
 
         // ── 储物窝：把嘴里的奶酪放下 ───────────────────────────────────
@@ -375,7 +389,9 @@ namespace StrayRat
 
             // 位置用服务器的副本，客户端传什么都没用。
             Vector3 position = transform.position;
-            if (Vector3.Distance(cat.transform.position, position) > soundHearRange) return;
+            // 冲刺 / 叼着奶酪（loudness 1）整段范围都听得到；普通走路只有一半的距离 —— 慢慢走才是真的潜行。
+            float range = loudness >= 0.99f ? soundHearRange : soundHearRange * walkHearFraction;
+            if (Vector3.Distance(cat.transform.position, position) > range) return;
 
             cat.NotifySound(position, Mathf.Clamp01(loudness));
         }

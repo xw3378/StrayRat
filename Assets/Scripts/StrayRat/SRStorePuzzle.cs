@@ -60,7 +60,7 @@ namespace StrayRat
         [Tooltip("喷完之后喷雾声再持续多少秒（秒）。")]
         [SerializeField] private float sprayTail = 0.4f;
         [Tooltip("喷雾预警（红灯闪）时警报声的音量。")]
-        [SerializeField] private float alarmVolume = 0.55f;
+        [SerializeField] private float alarmVolume = 1f;   // 文件已按听感调好（-15 LUFS），原样播
         [SerializeField] private float clatterCooldown = 2f;
         [SerializeField] private float guardPaceSeconds = 10f;
 
@@ -1042,7 +1042,7 @@ namespace StrayRat
             if (!_clankLoaded)
             {
                 _clankLoaded = true;
-                _clank = Resources.Load<AudioClip>("StrayRat/CanClank");
+                _clank = Resources.Load<AudioClip>("StrayRat/Audio/CanClank");   // 按听感调过响度的版本
                 if (_clank == null) Debug.LogWarning("[SR] 找不到 Resources/StrayRat/CanClank");
             }
             if (_clank == null) return;
@@ -1053,9 +1053,7 @@ namespace StrayRat
             var src = go.AddComponent<AudioSource>();
             src.clip = _clank;
             src.spatialBlend = 1f;               // 3D：离得越近越响，猫在街上也隐约听得见
-            src.rolloffMode = AudioRolloffMode.Linear;
-            src.minDistance = 1.5f;
-            src.maxDistance = 22f;
+            SRAudio.AlertRolloff(src, 26f);      // 提醒类：猫在街上也要听得出来
             src.volume = loud ? 1f : 0.75f;
             src.pitch = Random.Range(0.88f, 1.12f);   // 每一声音高略不同，不至于像同一段录音在循环
             src.Play();
@@ -1256,7 +1254,7 @@ namespace StrayRat
             if (!_sprayClipLoaded)
             {
                 _sprayClipLoaded = true;
-                _sprayClip = Resources.Load<AudioClip>("StrayRat/PesticideSpray");
+                _sprayClip = Resources.Load<AudioClip>("StrayRat/Audio/PesticideSpray");
                 if (_sprayClip == null) Debug.LogWarning("[SR] 找不到 Resources/StrayRat/PesticideSpray");
             }
             if (_sprayClip == null || _nozzlePos.Count == 0) return;
@@ -1273,9 +1271,7 @@ namespace StrayRat
                 _spraySrc.playOnAwake = false;
                 _spraySrc.loop = false;
                 _spraySrc.spatialBlend = 1f;      // 3D：店里听得清，街上隐约听得见
-                _spraySrc.rolloffMode = AudioRolloffMode.Linear;
-                _spraySrc.minDistance = 2f;
-                _spraySrc.maxDistance = 20f;
+                SRAudio.AlertRolloff(_spraySrc, 20f);
             }
 
             _spraySrc.volume = 1f;
@@ -1295,7 +1291,7 @@ namespace StrayRat
             if (!_alarmClipLoaded)
             {
                 _alarmClipLoaded = true;
-                _alarmClip = Resources.Load<AudioClip>("StrayRat/SprayAlarm");
+                _alarmClip = Resources.Load<AudioClip>("StrayRat/Audio/SprayAlarm");
                 if (_alarmClip == null) Debug.LogWarning("[SR] 找不到 Resources/StrayRat/SprayAlarm");
             }
             if (_alarmClip == null || _nozzlePos.Count == 0) return;
@@ -1312,9 +1308,7 @@ namespace StrayRat
                 _alarmSrc.playOnAwake = false;
                 _alarmSrc.loop = true;            // 预警比这段声音长时接着响
                 _alarmSrc.spatialBlend = 1f;
-                _alarmSrc.rolloffMode = AudioRolloffMode.Linear;
-                _alarmSrc.minDistance = 2f;
-                _alarmSrc.maxDistance = 22f;
+                SRAudio.AlertRolloff(_alarmSrc, 24f);
             }
 
             _alarmSrc.volume = alarmVolume;

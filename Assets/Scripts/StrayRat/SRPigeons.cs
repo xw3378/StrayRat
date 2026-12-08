@@ -26,7 +26,7 @@ namespace StrayRat
         [SerializeField] private float investigateLinger = 4f;
         [Tooltip("惊飞时咕咕叫放多久（秒）。PigeonCoo 原片 8 秒、五声咕咕，默认只放前两声，最后 0.3 秒淡出。")]
         [SerializeField] private float cooSeconds = 2.6f;
-        [SerializeField] private float cooVolume = 0.75f;
+        [SerializeField] private float cooVolume = 1f;   // 文件已按听感调好（-16 LUFS），原样播
 
         // 鸽群的位置（xz；y 运行时贴地）。故意放了几群在奶酪点旁边：冲过去捡最快，但会惊飞鸽子。
         // 离三个出生点都留了 4 米以上。
@@ -644,7 +644,7 @@ namespace StrayRat
             if (!_cooLoaded)
             {
                 _cooLoaded = true;
-                _cooClip = Resources.Load<AudioClip>("StrayRat/PigeonCoo");
+                _cooClip = Resources.Load<AudioClip>("StrayRat/Audio/PigeonCoo");   // 按听感调过响度的版本
             }
             if (_cooClip == null) return;
 
@@ -653,9 +653,7 @@ namespace StrayRat
             var src = go.AddComponent<AudioSource>();
             src.clip = _cooClip;
             src.spatialBlend = 1f;
-            src.rolloffMode = AudioRolloffMode.Linear;
-            src.minDistance = 2f;
-            src.maxDistance = 24f;
+            SRAudio.AlertRolloff(src, 32f);      // 鸽子惊飞是在提醒所有人「这里有人」
             src.volume = cooVolume;
             src.pitch = Random.Range(0.95f, 1.08f);
             src.Play();
@@ -678,7 +676,7 @@ namespace StrayRat
 
         private void PlayFlap(Vector3 at)
         {
-            if (_flapClip == null) _flapClip = Resources.Load<AudioClip>("StrayRat/PigeonFlap");
+            if (_flapClip == null) _flapClip = Resources.Load<AudioClip>("StrayRat/Audio/PigeonFlap");
             if (_flapClip == null) _flapClip = SynthFlap();
 
             var go = new GameObject("PigeonFlap");
@@ -686,10 +684,8 @@ namespace StrayRat
             var src = go.AddComponent<AudioSource>();
             src.clip = _flapClip;
             src.spatialBlend = 1f;
-            src.rolloffMode = AudioRolloffMode.Linear;
-            src.minDistance = 2f;
-            src.maxDistance = 28f;
-            src.volume = 0.9f;
+            SRAudio.AlertRolloff(src, 36f);
+            src.volume = 1f;
             src.pitch = Random.Range(0.9f, 1.1f);
             src.Play();
             Destroy(go, _flapClip.length / Mathf.Max(0.5f, src.pitch) + 0.1f);
