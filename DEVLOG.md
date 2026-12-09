@@ -650,3 +650,11 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - Streaks unchanged in look, but they fade in and out over about 0.4 s when the cat crosses 10 m, and their number, length and flicker rate follow a separate 10 m → 0 m closeness, so the softer glow ramp doesn't shrink them.
 - Checked in single-player Play mode with `CatBot_0` frozen (its script disabled) and the rat placed behind it: 15 m nothing; 13 m and 11 m faint warm edges; at 9 m a soft edge swell on entry, then a light glow plus streaks; at 5 m warmer edges and more streaks. No full-screen brightening at any distance.
 - Result: Win/loss and verbs unchanged; the warning now starts earlier and builds smoothly instead of switching on at 10 m. Run `CGDD/Export Trace Docs`.
+
+## Interaction 055 — Spidey sense removed
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Remove the visual cat-sensing mechanic completely.
+- What changed: deleted `SRCatSense.cs` (and its `.meta`), which held the edge glow, the 10 m swell and the tingle streaks from Interactions 053–054. `SRRole.OnNetworkSpawn` no longer adds it, and `SRHud` no longer draws it after the ghost vignette (`@calls` headers updated). Nothing else depended on it: it added no network messages and nothing in the prefab or scene.
+- Result: back to the state before Interaction 053. Rats sense the cat only through its footsteps (walk 14 m, sprint 26 m) and by seeing it. Win/loss and verbs unchanged. Run `CGDD/Export Trace Docs`.

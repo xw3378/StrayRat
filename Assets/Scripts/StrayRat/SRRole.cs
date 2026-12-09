@@ -1,6 +1,6 @@
 // @role 玩家角色状态：谁是猫、谁是鼠、有没有被抓、是否正在冲刺、还剩多少耐力。全部由服务器写、所有人读。
 //       鬼魂老鼠在别人屏幕上：半透明白身体 + 脚下一圈往上飘的淡蓝白光点。联机开局前的 READY 也从这里发给服务器。
-// @calls SRMover SRRat SRCat SRGame SRHud SRMoveAudio SRCatSense
+// @calls SRMover SRRat SRCat SRGame SRHud SRMoveAudio
 // @tune SprintMaxSeconds:float:1-10:猫一次冲刺最长持续时间（秒）
 // @tune RatStaminaMultiplier:float:0.3-1.5:老鼠耐力上限 = 猫的 × 这个值（0.7 = 少 30%）
 // @tune StaminaPerSnack:int:0-100:每吃一份补耐力的食物，耐力上限多加几点（界面上满格是 100 点），每回合清零
@@ -164,8 +164,6 @@ namespace StrayRat
         {
             // 脚步 / 跑步 / 趟水声（每台机器各自放，按这个角色的网络状态和位置判断）。
             if (GetComponent<SRMoveAudio>() == null) gameObject.AddComponent<SRMoveAudio>();
-            // 老鼠的「蜘蛛感应」：猫进 10 米内屏幕闪一下 + 四周光晕（只在本机活着的老鼠屏幕上画）。
-            if (GetComponent<SRCatSense>() == null) gameObject.AddComponent<SRCatSense>();
 
             _role.OnValueChanged += HandleRoleChanged;
             _caught.OnValueChanged += HandleCaughtChanged;
