@@ -108,6 +108,13 @@ namespace StrayRat.EditorTools
         /// <summary>临街铺子店内白墙（侧墙 / 后墙）的厚度。原来 0.30，减半。</summary>
         public const float ShopInnerWall = 0.15f;
 
+        /// <summary>
+        /// 店内白墙整体往屋里让的距离。让出这一层是为了不和「楼体外壳的 x0+0.02」和
+        /// 「FacadeSide 那张零厚度侧立面」共面 —— 共面就会 z-fighting 闪。
+        /// 视觉网格和碰撞体必须用同一个数，否则老鼠能看见自己陷进墙里 3 公分。
+        /// </summary>
+        public const float ShopShellInset = 0.03f;
+
         /// <summary>店内地坪高度（和人行道 0.16 只差 1.5 公分，门口不落差）。</summary>
         public const float ShopFloorY = 0.175f;
 
@@ -158,6 +165,33 @@ namespace StrayRat.EditorTools
             BuildProps(root.transform, m, rng);
 
             Debug.Log($"[SR] 街区已生成（玻璃门面 {_openShops} 间，可被选中开门的店 {Stores.Count} 间，每关开 3 间）");
+        }
+
+        /// <summary>
+        /// 只重烘「街区楼房」这一张网格：不碰材质、不动场景里别的东西。
+        /// 改完 House / ShopShell / Facade* 之后用它单独更新 Buildings.asset，再存一次场景即可
+        /// （SaveMesh 会重建 .asset，GUID 变，所以场景必须跟着重存）。
+        /// 随机种子和 Build() 完全一致，楼栋划分与位置不会变，只有网格细节不同。
+        /// </summary>
+        public static void RebuildBuildings(Transform blockRoot)
+        {
+            Transform parent = blockRoot != null ? blockRoot : GameObject.Find("Block")?.transform;
+            foreach (string n in new[] { "Buildings", "BuildingColliders" })
+            {
+                Transform old = parent != null ? parent.Find(n) : GameObject.Find(n)?.transform;
+                if (old != null) Object.DestroyImmediate(old.gameObject);
+            }
+
+            MatSet m = MatSet.Create();
+            LastMat = m;
+            AlleyBacks.Clear();
+            FoodSpots.Clear();
+            SlidingDoors.Clear();
+            Stores.Clear();
+            _openShops = 0;
+            _signIdx = 0;
+            BuildBuildings(parent, m, new System.Random(20261109));
+            Debug.Log($"[SR] 楼房网格已重烘（可开门店铺 {Stores.Count} 间）");
         }
 
         // ═══════════════════════════════════════════════════════ 材质
@@ -930,9 +964,12 @@ namespace StrayRat.EditorTools
             const float doorTop = 2.35f;
 
             kit.Use(wall);
-            Panel(kit, x0, x0 + pier, 0f, H, frontZ, outN, 2.4f);
-            Panel(kit, x1 - pier, x1, 0f, H, frontZ, outN, 2.4f);
-            Panel(kit, x0 + pier, x1 - pier, doorTop, groundH, frontZ, outN, 2.4f);
+            // 超市 / 肉店自己也要错开 6 毫米：它的墙垛和左右邻居的墙垛同样是同一块矩形，
+            // 而邻居的错位是 0 / 1.2 厘米，只有这个 0.6 能保证两边都不重合。
+            float fz = frontZ + facing * zf;
+            Panel(kit, x0, x0 + pier, 0f, H, fz, outN, 2.4f);
+            Panel(kit, x1 - pier, x1, 0f, H, fz, outN, 2.4f);
+            Panel(kit, x0 + pier, x1 - pier, doorTop, groundH, fz, outN, 2.4f);
 
             // ── 门脸：玻璃幕墙 + 中间一樘自动平移门 ──
             //
@@ -2151,7 +2188,7 @@ namespace StrayRat.EditorTools
             // ⑥ 立面（带真正洞口的前面 / 侧面 / 背面）
             _door = default;
             _fixtures.Clear();
-            FacadeFront(kit, m, rng, wall, x0, x1, frontZ, facing, groundH, floorH, floors, H, shop, inBack);
+            FacadeFront(kit, m, rng, wall, x0, x1, frontZ, facing, groundH, floorH, floors, H, shop, inBack, zf);
 
             // 店面正面的勒脚：门口断开一道，门落到地面上（原来整条 60 公分高的石台横在门底下，
             // 门是「画在勒脚上面的」—— 老鼠只有 34 公分高，看着是门，其实是一堵墙）。
@@ -2173,9 +2210,9 @@ namespace StrayRat.EditorTools
                     kit.Box(new Vector3(cx, 0.30f, pz), new Vector3(w, 0.60f, 0.66f), 2.2f);
                 }
             }
-            FacadeSide(kit, m, rng, wall, x0, zBack, frontZ, H, groundH, floorH, floors, -1);
-            FacadeSide(kit, m, rng, wall, x1, zBack, frontZ, H, groundH, floorH, floors, 1);
-            FacadeBack(kit, m, rng, wall, x0, x1, zBack, facing, groundH, floorH, floors, H);
+            FacadeSide(kit, m, rng, wall, x0, zBack, frontZ, H, groundH, floorH, floors, -1, zf);
+            FacadeSide(kit, m, rng, wall, x1, zBack, frontZ, H, groundH, floorH, floors, 1, zf);
+            FacadeBack(kit, m, rng, wall, x0, x1, zBack, facing, groundH, floorH, floors, H, zf);
 
             // ⑦ 落水管
             kit.Use(m.metal);
@@ -2216,8 +2253,10 @@ namespace StrayRat.EditorTools
             // 楼上整块（翻不进去）
             Solid(p, "Up", new Vector3(cx, (H + groundH) * 0.5f, zc), new Vector3(w, H - groundH, depth));
             // 一层：两侧墙 + 后墙（后墙连同立面那 36 公分一起算）
-            Solid(p, "W", new Vector3(x0 + t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, depth));
-            Solid(p, "E", new Vector3(x1 - t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, depth));
+            // 侧墙要和视觉网格一样往里让 ShopShellInset，否则看不到的那 3 公分就是「老鼠能钻进墙里」。
+            const float eps = ShopShellInset;
+            Solid(p, "W", new Vector3(x0 + eps + t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, depth));
+            Solid(p, "E", new Vector3(x1 - eps - t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, depth));
             float backD = Mathf.Abs(inBack - zBack);
             Solid(p, "Back", new Vector3(cx, groundH * 0.5f, (inBack + zBack) * 0.5f), new Vector3(w, groundH, backD));
 
@@ -2295,9 +2334,15 @@ namespace StrayRat.EditorTools
         /// <summary>前立面：两端墙垛 + 一层店面/门户 + 楼上每层每跨一扇窗。</summary>
         private static void FacadeFront(MeshKit kit, MatSet m, System.Random rng, Material wall,
                                         float x0, float x1, float frontZ, int facing,
-                                        float groundH, float floorH, int floors, float H, bool shop, float inBack)
+                                        float groundH, float floorH, int floors, float H, bool shop, float inBack,
+                                        float zf)
         {
             Vector3 outN = new Vector3(0f, 0f, facing);
+            // 相邻两栋的墙垛恰好是同一块矩形：A 的是 [x1-0.5, x1]，B 的是 [x0, x0+0.5]，
+            // 而 x0(B) == x1(A)、frontZ 又是同一个数 —— 两块面完全共面、同朝向，
+            // 深度值一模一样，整条街每隔一栋就有一条 50 公分宽、11 米高的面在闪。
+            // 隔一栋把整个正立面（连窗户、玻璃门、门洞）一起往外推 1.2 厘米，从此不共面。
+            frontZ += facing * zf;
             const float pier = 0.5f;
             kit.Use(wall);
             Panel(kit, x0, x0 + pier, 0f, H, frontZ, outN, 2.4f);
@@ -2342,9 +2387,12 @@ namespace StrayRat.EditorTools
 
         /// <summary>侧立面：整片墙 + 凸出 4 公分的「盲窗」（这一侧不需要真洞口，看得过去就行）。</summary>
         private static void FacadeSide(MeshKit kit, MatSet m, System.Random rng, Material wall, float xWall,
-                                       float zBack, float frontZ, float H, float groundH, float floorH, int floors, int side)
+                                       float zBack, float frontZ, float H, float groundH, float floorH, int floors, int side,
+                                       float zf)
         {
             Vector3 outN = new Vector3(side, 0f, 0f);
+            // 和正立面同理：相邻两栋的侧立面是同一条 x 上的两块面，一起往外让 zf。
+            xWall += side * zf;
             Vector3 right = Vector3.Cross(Vector3.up, outN);
             float depth = frontZ - zBack;
 
@@ -2376,9 +2424,11 @@ namespace StrayRat.EditorTools
         /// <summary>背立面：后巷里天天看见，给几扇小窗和后门。</summary>
         private static void FacadeBack(MeshKit kit, MatSet m, System.Random rng, Material wall,
                                        float x0, float x1, float zBack, int facing,
-                                       float groundH, float floorH, int floors, float H)
+                                       float groundH, float floorH, int floors, float H, float zf)
         {
             Vector3 outN = new Vector3(0f, 0f, -facing);
+            // 后巷那排进深偶尔完全相同，后墙就会贴在同一张 z 上 —— 同样往外让 zf。
+            zBack += outN.z * zf;
             float w = x1 - x0;
             if (w < 4f) return;
             const float pier = 0.4f;
@@ -2443,9 +2493,19 @@ namespace StrayRat.EditorTools
             // 墙：近白乳胶漆（参考图那种亮白店面）。
             // 店内只有四盏无阴影点光，墙角和货架背面靠实时照明一定是死黑，
             // 所以三个表面都带 0.1~0.2 的自发光托底 —— 看着像"灯全开着"。
+            // 防 z-fighting（第二处，也是最难看的一处）：
+            // 左右侧墙的外表面原来正好落在 x0 / x1 上 —— 和 FacadeSide 那张「零厚度侧立面」
+            // 完全共面。两个面深度值一模一样，GPU 每帧按各自的插值误差随机挑一个画，
+            // 于是整面一层山墙会一块块闪，斑块边界还会随视角抖动。
+            // 让 3 公分：外表面退到立面背后，永远不可能再共面（也避开了楼体外壳的 x0+0.02），
+            // 房间只窄 6 公分，进去看不出来。
+            const float eps = ShopShellInset;
+            float ix0 = x0 + t + eps;      // 店里真正看得见的左右墙面
+            float ix1 = x1 - t - eps;
+
             kit.Use(m.shopWallWhite);
-            kit.Box(new Vector3(x0 + t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, d), 2f);
-            kit.Box(new Vector3(x1 - t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, d), 2f);
+            kit.Box(new Vector3(x0 + eps + t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, d), 2f);
+            kit.Box(new Vector3(x1 - eps - t * 0.5f, groundH * 0.5f, zc), new Vector3(t, groundH, d), 2f);
             kit.Box(new Vector3((x0 + x1) * 0.5f, groundH * 0.5f, zBack - facing * t * 0.5f),
                     new Vector3(w - t * 2f, groundH, t), 2f);
 
@@ -2453,12 +2513,12 @@ namespace StrayRat.EditorTools
             // 高度 0.175 而不是 0.03：人行道面在 0.16，原来店内地板比街面低 13 公分，
             // 一进门有个坑，而且从街上往里看先看到的是街道的石板，店里的砖根本露不出来。
             kit.Use(m.shopFloorGloss);
-            kit.Quad(new Vector3(x0 + t, 0.175f, zBack), new Vector3(x1 - t, 0.175f, zBack),
-                     new Vector3(x1 - t, 0.175f, zFront), new Vector3(x0 + t, 0.175f, zFront), 1.2f, Vector3.up);
+            kit.Quad(new Vector3(ix0, 0.175f, zBack), new Vector3(ix1, 0.175f, zBack),
+                     new Vector3(ix1, 0.175f, zFront), new Vector3(ix0, 0.175f, zFront), 1.2f, Vector3.up);
 
             kit.Use(m.shopCeilWhite);
-            kit.Quad(new Vector3(x0 + t, groundH - 0.02f, zBack), new Vector3(x1 - t, groundH - 0.02f, zBack),
-                     new Vector3(x1 - t, groundH - 0.02f, zFront), new Vector3(x0 + t, groundH - 0.02f, zFront),
+            kit.Quad(new Vector3(ix0, groundH - 0.02f, zBack), new Vector3(ix1, groundH - 0.02f, zBack),
+                     new Vector3(ix1, groundH - 0.02f, zFront), new Vector3(ix0, groundH - 0.02f, zFront),
                      2f, Vector3.down);
 
             float cx = (x0 + x1) * 0.5f;
@@ -2469,7 +2529,7 @@ namespace StrayRat.EditorTools
             for (int i = 1; i < bays; i++)
             {
                 float z = Mathf.Lerp(zFront, zBack, i / (float)bays);
-                kit.Box(new Vector3(cx, groundH - 0.10f, z), new Vector3(w - t * 2f, 0.20f, 0.14f), 2f);
+                kit.Box(new Vector3(cx, groundH - 0.10f, z), new Vector3(ix1 - ix0, 0.20f, 0.14f), 2f);
             }
 
             // 灯带：沿 X 通长（货架和过道也都是沿 X 走的，灯要顺着过道压下来）。
@@ -2505,9 +2565,9 @@ namespace StrayRat.EditorTools
             const float skirt = 0.14f;
             float sd = d - 0.02f;
             kit.Use(m.shopPanel);
-            Frame(kit, new Vector3(x0 + t + 0.01f, skirt * 0.5f, zc), Vector3.forward, Vector3.up,
+            Frame(kit, new Vector3(ix0 + 0.01f, skirt * 0.5f, zc), Vector3.forward, Vector3.up,
                   sd, skirt, 1f, Vector3.right);
-            Frame(kit, new Vector3(x1 - t - 0.01f, skirt * 0.5f, zc), Vector3.forward, Vector3.up,
+            Frame(kit, new Vector3(ix1 - 0.01f, skirt * 0.5f, zc), Vector3.forward, Vector3.up,
                   sd, skirt, 1f, Vector3.left);
             Frame(kit, new Vector3((x0 + x1) * 0.5f, skirt * 0.5f, zBack + facing * 0.01f),
                   Vector3.right, Vector3.up, w - t * 2f, skirt, 1f, new Vector3(0f, 0f, facing));
