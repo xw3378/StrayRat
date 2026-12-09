@@ -4,7 +4,8 @@
 //       老鼠吱一声时右下角弹出原来那种街区小地图：所有人都能看到吱的那只老鼠（实时位置），外加自己的位置；停 2 秒、闪一下就消失。
 //       联机每回合开始前：按角色显示操作说明 + READY 按钮和每个人的 READY 状态。刚变成鬼魂：红色闪完后弹出鬼魂操作说明，点 GOT IT 关掉。
 //       自己是鬼魂时屏幕四周一圈白色暗角（中间不再蒙白雾）。猫不显示鬼魂聊天。
-// @calls SRGame SRRole SRRat SRCat SRMover SRSpill NetBootstrap
+//       活着的老鼠：猫进 10 米内时画 SRCatSense 的「蜘蛛感应」（闪光 + 四周光晕 + 刺痒短线），压在界面文字下面。
+// @calls SRGame SRRole SRRat SRCat SRMover SRSpill SRCatSense NetBootstrap
 // @tune UiScale:float:0.6-2:整体界面缩放（1 为 1080p 基准）
 // @tune ToastSeconds:float:1-6:没有顶部任务框时（还没分到角色）屏幕中间提示条的停留时间（秒）
 // @tune AlertSeconds:float:1-12:提示在顶部任务框里闪现、停留多久再恢复成任务（秒）
@@ -659,6 +660,11 @@ namespace StrayRat
             // 自己变成鬼魂：第一人称看不到自己的身体，所以整个画面蒙一层很淡的白雾，
             // 四周再压一圈稍浓的白边。先画它，其余界面文字都盖在上面。
             DrawGhostHaze(me, w, h, k);
+            if (me != null)
+            {
+                SRCatSense sense = me.GetComponent<SRCatSense>();
+                if (sense != null) sense.DrawOverlay(w, h, k);
+            }
             _guideDrawn = false;
 
             RefreshWorldCache();

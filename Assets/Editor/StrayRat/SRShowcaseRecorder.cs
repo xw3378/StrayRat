@@ -105,16 +105,16 @@ namespace StrayRat.EditorTools
             {
                 bool textured = r.sharedMaterial.mainTexture != null;
                 Color c;
-                if (a.IsCat) c = new Color(0.16f, 0.14f, 0.13f, 1f);
+                if (a.IsCat) c = textured ? Color.white : new Color(0.16f, 0.14f, 0.13f, 1f);   // 同 SRRole
                 else if (textured) c = role == 0 ? new Color(1.00f, 0.92f, 0.82f, 1f) : new Color(0.82f, 0.85f, 0.95f, 1f);
                 else c = role == 0 ? new Color(0.55f, 0.42f, 0.30f, 1f) : new Color(0.62f, 0.62f, 0.66f, 1f);
                 var m = new Material(r.sharedMaterial) { color = c };
                 r.sharedMaterial = m;
             }
 
-            if (!a.IsCat && ratBody != null)
+            if (body != null)
             {
-                a.Anim = ratBody.GetComponentInChildren<Animator>(true);
+                a.Anim = body.GetComponentInChildren<Animator>(true);
                 if (a.Anim != null && a.Anim.runtimeAnimatorController != null)
                 {
                     AnimationClip[] clips = a.Anim.runtimeAnimatorController.animationClips;
@@ -122,7 +122,7 @@ namespace StrayRat.EditorTools
                 }
             }
 
-            if (a.IsCat && catBody != null)
+            if (a.IsCat && catBody != null && a.Clip == null)
             {
                 var ca = catBody.GetComponent<SRCatAnim>();
                 if (ca != null)
@@ -179,14 +179,15 @@ namespace StrayRat.EditorTools
 
             if (first) { a.AnimT = 0f; a.Phase = 0f; }
 
-            if (!a.IsCat && a.Anim != null && a.Clip != null)
+            if (a.Anim != null && a.Clip != null)
             {
-                if (spd > 0.05f) a.AnimT += dt * Mathf.Clamp(spd / 2.6f, 0.25f, 2.6f);
+                float refSpeed = a.IsCat ? 1.9f : 2.6f;   // 同 SRCatAnim / SRRatAnim
+                if (spd > 0.05f) a.AnimT += dt * Mathf.Clamp(spd / refSpeed, 0.25f, 2.6f);
                 else a.AnimT = 0f;
                 a.Clip.SampleAnimation(a.Anim.gameObject, Mathf.Repeat(a.AnimT, a.Clip.length));
             }
 
-            if (a.IsCat && a.Legs.Length > 0)
+            if (a.IsCat && a.Clip == null && a.Legs.Length > 0)
             {
                 float gait = spd < 0.08f ? 0f : Mathf.Clamp(spd / 2.6f, 0.25f, 2.2f);
                 a.Phase += gait * Mathf.PI * 2f * 1.6f * dt;

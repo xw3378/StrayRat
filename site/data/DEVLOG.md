@@ -488,3 +488,165 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `Assets/Resources/StrayRat/PigeonCoo.mp3` (8 s, five coos). `SRPigeons.PlayCoo` plays it 3D at the flock together with the flap on every scatter, but only the first `cooSeconds` (2.6 s = the first two coos) with a 0.3 s fade-out, at `cooVolume` 0.75 and a slightly random pitch. `SRPigeonImport.OnPreprocessAudio` forces PigeonCoo / PigeonFlap to mono so the 3D direction is audible (PigeonFlap needs a reimport to pick this up).
   - `Assets/Resources/StrayRat/MatchaStyle.ttf`. `SRHud` title font = Matcha Style (falls back to KindlyCrunch, then a system font). `TextTitle` is now used for "S T R A Y R A T", the subtitle, "By Maile & Xinyuan", the READY-screen title ("CHOOSE YOUR SIDE" / "YOU ARE RAT A/B" / "YOU ARE THE CAT"), "YOU'RE A GHOST", the level panel title and the round-result title. The font has no "·" glyph; none of these lines use it.
 - Result: no gameplay change.
+
+## Interaction 042 — Spawn cheese, random street cheese, the cat can move cheese with R, one-time R tutorials
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Add a cheese near each spawn point and two more that spawn at random in the open street. Let the cat pick up and move cheese with R, to bait or trap rats; it should look like the cat is carrying it, like a rat does. At the start, show a box in the middle of the screen telling rats to press R to sniff, until they do; it never appears again. A similar box for the cat. The cat's spawn cheese sits just in front of it, and its box appears when the cat is in range ("press R to move").
+- Decisions (asked the student): one cheese per spawn (3 total); the five new cheeses are added on top of the per-round count every round (round 1 = 3 + 3 + 2 = 8, then +2 each round as before); R picks up and R puts down, with no pouncing while carrying and the same carry slowdown as a rat; the tutorial boxes return only after the game is closed and reopened (not saved to disk).
+- What changed:
+  - `SRBuild.BuildCheeses`: `BonusCheese_1..5` (levelMask `MPB` = 1<<8 = `SRGame.BonusCheeseBit`). 1 = right-front of Rat A's spawn (−6.8, 0.8), 2 = right-front of Rat B's (53.2, 0.8), 3 = 1.7 m straight ahead of the cat's spawn (31, −11.3). 4 and 5 have placeholder homes on the main road.
+  - `SRGame`: in multiplayer every `BonusCheese_` is always active, outside `PickMultiplayerCheeses`. After stores and the gate cheese are placed, `ServerScatterStreetCheese` moves 4 and 5 (`streetCheeseNumbers`) to random open street spots: 70% main street (road + sidewalks), 30% cross street. A spot needs at least 6 m from other cheese and spawns, 2.5 m from manholes and 2 m from store doors; a downward ray must hit ground at road/sidewalk height (not a prop top); and 0.2–0.8 m above the ground must be empty. Up to 80 tries, otherwise the cheese stays at its home (warning logged).
+  - `SRCat`: R → `RequestCarryServerRpc`. Not carrying: picks up the nearest ground cheese within `carryRange` 1.3 m that isn't inside a store (`SRCheese.SetServerCarried` + `SRRole.ServerSetCarried`, the same path rats use, so the audit, restart reset and disconnect drop all apply). Carrying: drops it 0.45 m in front of the cat, pulled back if a wall is closer, snapped to the ground ±0.4 m. Ignored during READY, after the round ends and in single player. Left click while carrying shows "PUT THE CHEESE DOWN FIRST · R", and the server also refuses a catch while carrying.
+  - `SRRole.ApplyCarry`: the carried-cheese model moves to `catCarryPos` (0, 0.30, 0.36) for the cat (the rat keeps the prefab position), so other players see the cheese in the cat's mouth.
+  - `SRHud`: the centre tutorial box (dark plate, pulsing amber top line, big "PRESS R TO SNIFF" / "PRESS R TO MOVE THE CHEESE" plus a one-line explanation). The rat's box shows from the start of play until the first R press (`SniffTaught`, written by `SRRat`); the cat's shows only while a carryable cheese is in range, until the first R press (`CatCarryTaught`, written by `SRCat`). Both are static flags, hidden during READY, ghost help, chat and the result screen. The cat's action prompt shows "R PICK UP THE CHEESE" in range and "R PUT THE CHEESE DOWN · BAIT A TRAP" while carrying. The task box reads "CARRYING CHEESE · USE IT AS BAIT". The READY-screen cat controls and the bottom key line list R.
+  - Needs `Stray Rat/Build Scene (3P)` (BonusCheese_1..5), then `CGDD/Export Trace Docs`.
+- Result: Win/loss rule unchanged (store all cheese on the field / catch both rats), with more cheese each round. New cat verb: move cheese, to bait rats into the open or pull a cheese away from the stash route. The rats' cheese count still depends on cheese the cat can now move.
+
+## Interaction 043 — Cat cheese-moving removed; only the two rat-spawn cheeses stay
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Remove the cat's move-cheese feature entirely, and cut the extra cheese down to two fixed ones next to the two rats' spawns.
+- What changed (reverses most of Interaction 042):
+  - `SRCat.cs` and `SRRole.cs` are back to the last commit: no R pick-up / put-down, no carry range, no cat carry pose, no no-pounce-while-carrying rule.
+  - `SRHud`: removed the cat's R prompts, the "CARRYING CHEESE · USE IT AS BAIT" task line, the cat's R row on the READY screen and in the key line, and the cat's centre tutorial box (`CatCarryTaught`). The rats' one-time "PRESS R TO SNIFF" box stays as it was.
+  - `SRGame`: removed the random street scatter (`ServerScatterStreetCheese`, `streetCheeseNumbers` and its helpers). `BonusCheese_` cheeses are still always active in multiplayer, on top of the per-round count.
+  - `SRBuild.BuildCheeses`: only `BonusCheese_1` (beside Rat A's spawn, −6.8, 0.8) and `BonusCheese_2` (beside Rat B's spawn, 53.2, 0.8) remain; 3–5 are gone.
+  - Multiplayer round 1 is now 3 + 2 = 5 cheese, still +2 each round.
+  - Needs `Stray Rat/Build Scene (3P)`, then `CGDD/Export Trace Docs`.
+- Result: Win/loss and verbs unchanged from before Interaction 042, apart from two more cheese per round and the rats' sniff hint.
+
+## Interaction 044 — One-time centre hint for every control
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Every control should get the same centre text box the first time it's relevant (e.g. near cheese → pick up; near a rat → catch). It disappears for good once the player has done it.
+- What changed:
+  - `SRHud`: the single "PRESS R TO SNIFF" box is now a general one-time hint system. A `Taught` set holds keys in memory only, so the hints return after the game is relaunched; `MarkTaught(key)` adds one. One box at a time, same look as before (dark plate, pulsing amber line, big key line + one explanation line). Hidden for ghosts (they have their own help panel), during READY, ghost help, chat and the result screen.
+    - Rat, in priority order (the first that applies and hasn't been done): E store the cheese (carrying, at the nest) → E go down the manhole (carrying, on a surface manhole) → E pick up the cheese (a ground cheese within 2.2 m) → E eat (food within reach) → E pull the lever (gate or store lever within reach) → E climb out (in the sewer, at a ladder, not carrying) → F pour the green spill (holding it) → hold Shift to sprint (cat within 12 m, on the surface) → hold right mouse to look around (from the start) → R sniff (from the start) → left click squeak (partner alive and more than 20 m away).
+    - Cat: left click pounce (a rat on the surface within 2.5 m) → hold Shift to sprint (a rat within 12 m) → hold right mouse to look around.
+    - How "done" is detected: pressed in `SRRat` / `SRCat` (sniff, squeak, spill, lever, pounce), or a state change watched every frame in `SRHud.PollTaught` (carrying → pickup; entering / leaving the sewer → manhole / climb; carrying → not carrying while in the sewer → store; eating; sprinting; right mouse held → look). A press counts even if it misses (e.g. a pounce that catches nothing).
+- Result: Win/loss and verbs unchanged. No scene rebuild needed.
+
+## Interaction 045 — Lighter, lower hint box
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: The tutorial box blocked the view a little and looked off-centre. Remove the yellow top line, make the background a bit more transparent, and move it a little lower.
+- What changed: `SRHud.DrawTutorial`: no amber top line (and no pulse), background alpha 0.72 → 0.5, box centre moved from 42% to 58% of the screen height (below the crosshair rather than over it). Padding above and below the text is now equal, so the two lines sit vertically centred in the box.
+- Result: no gameplay change.
+
+## Interaction 046 — Hint box: main line only, box fitted to the text
+
+- Date: 2026-12-06
+- Who asked: student
+- Request: Remove the hint box's subtitle (keep only the main hint) and make the box fit the text.
+- What changed: `SRHud.DrawTutorial` draws only the key line ("PRESS E TO PICK UP THE CHEESE" etc.). The explanation lines are still written in `PickTutorial` but no longer drawn. The box is the text size plus 20k left/right and 8k top/bottom (was +64k wide, 14k top/bottom). Still 50% dark, no border, centred at 58% of the screen height.
+- Result: no gameplay change.
+
+## Interaction 047 — Tutorial cheese starts just off screen, so the first move is to look around
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Move each rat's tutorial cheese just out of view at spawn, so the player has to learn right-click look to find it. Turning towards the middle of the road should reveal it, which also points the camera down the street at the shops.
+- What changed: `SRBuild.BuildCheeses`: `BonusCheese_1` moves from (−6.8, 0.8) to (−5.0, −0.6); `BonusCheese_2` moves from (53.2, 0.8) to (55.0, −0.6). Each is now 3 m to the right of its rat's spawn and 0.9 m towards the road's centre line, about 73° off the spawn facing (+Z). The player camera's half horizontal view is about 52° at 16:9 and 60° at 21:9, so the cheese is out of sight at spawn. A short turn right with right mouse brings it into view, with the camera looking east along the main street and its row of shops. The cheese's own light may still glow at the screen edge, which serves as a hint. The existing "HOLD RIGHT MOUSE TO LOOK AROUND" hint is unchanged.
+- Needs `Stray Rat/Build Scene (3P)`, then `CGDD/Export Trace Docs`.
+- Result: Win/loss and verbs unchanged.
+
+## Interaction 048 — Sound pass: music, sewer ambience, footsteps, nom, scurry, yowl; walking is quieter to the cat
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Use the supplied sounds: rat_scurry when a rat goes down into the sewer; sewer.mp3 as the sewer ambience, replacing the old sewer audio; walking-fast-in-water when players move in the sewer; nom when a rat picks up cheese; rat_running when a rat sprints; cat_walking when the cat walks, which rats can hear when it's near; cat_yowl_hiss when the cat attacks; background music before the round, fading when it begins. Sprinting should make rats more noticeable to the cat than walking. Volumes should be sensible: music quietest, walking below running, short actions loudest. When asked, the student chose: walking is heard within half the range of sprinting; the yowl plays on every pounce; music plays on the title and READY screens.
+- Audio preparation (`Assets/Resources/StrayRat/Audio/`, all .ogg, levelled to about −18 dBFS active loudness so the code's volumes set the order): `CatYowl` = the 0.75–2.0 s burst of the yowl/hiss (1.25 s, to fit the 1.2 s pounce cooldown); `RatScurry` 2.3 s; `Nom` 0.66 s; `RatRunningLoop` 8.1 s stitched from the four gap-free bursts of rat_running; `CatWalkLoop` 7.35 s, denoised (high-pass, FFT denoise, gate) and boosted about 30 dB, since the original steps were barely above the hiss; `SewerWadeLoop` 10 s; `SewerAmbience` 90 s; `MenuMusic` 75 s. All loops have a crossfaded seam (checked: no jump at the wrap). New editor `SRAudioImport`: music and sewer ambience stream; the rest decompress on load.
+- What changed:
+  - New `SRAudio` (persistent, created at startup): clip loading, `PlayAt` one-shots (2D for the player who did it, 3D for others, cut to 12% through the ground between street and sewer). Menu music at 0.28 on the title screen and READY screen, fading out over 3 s when the round starts and back in (resuming) at the next READY screen. Sewer ambience at 0.42, only while the local player is in the sewer, with 0.8 s fades. Disables the scene's old `Sewer_WaterLoop_*` sources and `SRSewerDrip`.
+  - New `SRMoveAudio` (added to every player by `SRRole.OnNetworkSpawn`): cat walk loop at 0.5 while the cat moves (pitch 1.25 when sprinting), heard within 14 m; rat run loop at 0.7 while sprinting on the street; wading loop at 0.55 (×1.25 and pitch 1.2 when sprinting) while moving in the sewer, both heard within 18 m. Ghosts make no footsteps. Your own footsteps are 2D at 55%; others' are 3D with linear fall-off.
+  - `SRGame.CheesePickedClientRpc`: Nom (0.8) at the rat. `RatCaughtClientRpc`: yowl when the single-player cat bot catches.
+  - `SRRat`: Scurry (0.95) on every trip down a manhole (`ScurryClientRpc`; not when climbing out). Awareness: `walkHearFraction` 0.5, so walking footsteps reach the cat only within 9 m; sprinting or carrying cheese keeps the full 18 m (the louder ping was already there).
+  - `SRCat`: `PounceClientRpc` plays the yowl (1.0) on every pounce, hit or miss, rate-limited on the server to once per 0.9 s, and not during READY or after the round ends.
+  - `SRBuild`: no longer builds the sewer water loops or the drip emitter.
+- Needs `Stray Rat/Build Scene (3P)` to remove the old sewer sources from the scene (they are already muted at runtime), then `CGDD/Export Trace Docs`.
+- Result: Win/loss unchanged. Verb change: walking is now a real way to sneak, and rats can hear the cat's steps coming.
+
+## Interaction 049 — Rat walk and new cat walk sounds, store squeak, death cry, pounce lunge, slower carrying, volume check
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: The rat squeaks when it stores cheese (sound only, no map). The scurry down a manhole is too loud; make it the same as running. Use rat_walking for walking rats and replace the cat walking sound with the new cat_walking. The cat gets a 50% speed boost for 0.2 s when it attacks. Carrying cheese reduces a rat's speed by 25%. Play rat_killed when a rat is caught, louder than the normal squeak. No sound should be too loud. When asked, the student chose: everyone hears the store squeak, like a left-click squeak; the pounce is a short forward lunge even from standing; carrying rats move at 75% of walking speed and cannot sprint.
+- Audio: `RatWalkLoop` (2.4 s), new `CatWalkLoop` (2.2 s, replaces the earlier one) and `RatKilled` (1.4 s, raised from a very quiet original), all levelled to the same −18 dBFS as Interaction 048, with crossfaded loop seams.
+- What changed:
+  - `SRAudio`: `RatWalkVolume` 0.45 (between cat walk and running), `ScurryVolume` 0.95 → 0.7 (= `RatRunVolume`), `RatKilledVolume` 0.95.
+  - `SRMoveAudio`: rats walking on the street play `RatWalkLoop`, heard within 9 m (`RatWalkHearRange`, the same distance at which the cat now notices walking footsteps). Sprinting still plays the running loop; the sewer still plays the wading loop.
+  - `SRGame`: `CheeseStoredClientRpc` now carries the nest position and plays the squeak there for everyone (`PlaySqueakSound`, shared with the left-click squeak), without the minimap. `RatCaughtClientRpc` plays `RatKilled` at the caught rat for everyone within 40 m (quieter through the ground).
+  - `SRMover`: `Lunge()`. For `pounceSeconds` 0.2 s, the cat moves straight ahead at its current speed × `pounceBoost` 1.5, ignoring WASD (about 1 m, even from standing). `SRCat` calls it on every pounce. `carrySpeedMultiplier` 0.82 → 0.75 (script and `CMPlayer.prefab`).
+  - `SRRole`: the server refuses sprinting while carrying cheese.
+  - Volume check: every sound measured at its in-game level. The new set spans −29 dB (music) to −18 dB (yowl). `SRPigeons.cooVolume` 0.75 → 0.35: the coo was the loudest thing in the game and peaked above full scale. The existing `RatSqueak.mp3` is very quiet (about −38 dB), so the death cry is well above it.
+- Result: Win/loss unchanged. Carrying cheese is slower and can't be sprinted, so the cat has a better chance to intercept; the pounce reaches about 1 m further. No scene rebuild needed; run `CGDD/Export Trace Docs`.
+
+## Interaction 050 — Volumes set by perceived loudness; alert sounds carry, ambience sits underneath
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: The squeak is too quiet, the ambience (sewer water, walking) is too loud, and the pigeon flap and coo are too quiet. Any sound that alerts other players should be loud enough to notice.
+- Cause: earlier levels were set by RMS × AudioSource volume. That ignores how the ear weights frequencies (a short, high squeak seems quieter than its RMS), that continuous sounds seem louder than brief ones at the same level, and 3D fall-off: every source used linear roll-off from 1.5–2 m, so a pigeon 12 m away played at half volume. Measured with K-weighting, the squeak was about −35 LUFS while the sewer water and footsteps were about −18, as loud as the yowl.
+- What changed:
+  - Every sound is levelled in the file itself by perceived loudness (LUFS: momentary max for one-shots, integrated for loops; peaks limited to −1 dBFS, with loop seams preserved). Alerts: RatKilled and CatYowl −12; RatSqueak −14; CanClank, SprayAlarm −15; PigeonFlap, PigeonCoo −16; PesticideSpray −17. Feedback: Nom −18, RatScurry −19. Footsteps: RatRunningLoop −24, CatWalkLoop −25, SewerWadeLoop −27, RatWalkLoop −28. MenuMusic −27, SewerAmbience −33. All are in `Resources/StrayRat/Audio/` (new levelled copies of the squeak, can, spray and pigeon sounds; the original mp3s are untouched but no longer loaded).
+  - `SRAudio`: volume constants are now 1.0 trims (the files carry the levels); `WadeVolume` 0.8 for walking (×1.25 = 1 when sprinting). New `AlertRolloff`: a custom curve, full volume for the first 20% of the range, about 60% at half range and 0 at the edge. `PlayAt(..., alert)` uses it for the death cry (40 m) and the yowl (32 m).
+  - The curve is also used by the squeak and store squeak (`SRGame`, 60 m, still half 2D), cans (26 m), spray and alarm (`SRStorePuzzle`, 20 / 24 m), pigeon coo and flap (`SRPigeons`, 32 / 36 m) and the cat's footsteps as heard by rats (`SRMoveAudio`). Other footsteps stay linear.
+  - `SRMoveAudio.SelfScale` 0.55 → 0.45: your own footsteps are always in your ears, so they sit lower.
+  - `SRStorePuzzle.alarmVolume` 0.55 → 1, `SRPigeons.cooVolume` → 1, flap 0.9 → 1 (the files now set the level).
+- Result: no gameplay change. Run `CGDD/Export Trace Docs`.
+
+## Interaction 051 — Faster, shorter pounce
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: The pounce isn't noticeable enough; make it faster and shorter.
+- What changed: `SRMover.pounceBoost` 1.5 → 3.5, `pounceSeconds` 0.2 → 0.12 (the prefab doesn't override them). From a walk (3.1 m/s) the cat now shoots about 1.3 m forward in 0.12 s, about 0.9 m further than walking would carry it (before: about 0.9 m over 0.2 s, only about 0.3 m extra). From a sprint (4.65 m/s), about 2 m.
+- Result: Win/loss and verbs unchanged; the pounce reaches further and reads as a lunge.
+
+## Interaction 052 — New walking cat model (faces forward, bigger), louder and farther-carrying cat sprint
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Replace the cat model with the new `cat-walking` asset. Make sure the cat walks the right way (it used to face backwards from the direction it moved). Make the cat visibly bigger; players said it was too small and hard to notice from a rat's eye level. When the cat sprints, rats should hear it, from farther away than walking, and sprinting should sound louder than walking.
+- Asset: `Assets/Art/cat-walking/` (`source/anda.fbx` from 3ds Max: CAT rig with 33 bones, one skinned mesh, and an in-place 0.83 s walk loop called `Take 001`; textures albedo / normal / metallic / roughness). New audio `Resources/StrayRat/Audio/CatRunLoop.ogg`: made from `CatWalkLoop` with steps 30% faster and levelled to −18.5 LUFS (walk is −25), peak −1.3 dBFS.
+- Cause of the backwards cat: the old `Cat.obj` was turned 180° on the assumption that characters move along −Z, but `SRMover` and `SRCatBot` both move along `transform.forward` (+Z), so the turn put the tail first.
+- What changed:
+  - `SRBuild`: the cat now uses `anda.fbx`, imported as Generic with an avatar and the walk looping (the rat's import setup is shared as `EnsureAnimatedModelImport`). New `BuildCatModel`, used by the player's `CatBody` and the three cat bots: it adds an Animator with a one-state `CatWalk.controller` ("Walk"); points the head along +Z by measuring the front-paw bones against the tail bones, with no hard-coded angle; scales to `CatModelHeight` 0.60 m; and centres the model with its feet on the ground. The old procedural leg rig (`RigCat`) and the 180° turn (`FaceForward180`) are gone. The cat material uses the new albedo + normal map.
+  - Size: the model is 0.60 m tall (was 0.42), × 1.12 from `SRRole` ≈ 0.67 m in game, about 1.4× the old cat. Only the visual is bigger; the cat's collider and eye height are unchanged.
+  - `SRRole`: a textured cat is no longer multiplied by a near-black tint (0.16, 0.14, 0.13); it shows the texture (dark grey fur, amber eyes) so it stands out at dusk. An untextured cat stays dark.
+  - `SRCatAnim`: rewritten to drive the Animator like `SRRatAnim`. Playback speed follows how fast the cat actually moves (`referenceSpeed` 1.9 m/s = ×1; walk ≈ ×1.6, sprint ≈ ×2.4, capped at `maxPlaybackRate` 2.6). When the cat stops, the bones blend back to the model's standing pose. The 4-bone procedural gait remains only as a fallback when there is no Animator.
+  - `SRMoveAudio`: a sprinting cat plays `CatRunLoop` (louder, faster steps) out to `CatRunHearRange` 26 m. Walking stays `CatWalkLoop` at 14 m (the old sprint was only the walk loop pitched up, at the same volume and range). Both use the alert roll-off, so rats hear them clearly across most of the range. `SRAudio.CatRunVolume` 1.0 is a trim; the file carries the level.
+  - `SRShowcaseRecorder`: drives the cat's Animator and uses the same tint as `SRRole`.
+- Checked: `Build Scene (3P)` logged a facing correction of 0.4° for all four cats (player prefab + three bots), with no warnings. Showcase stills show the cat moving head first with its legs animating, more than twice a rat's height.
+- Result: Win/loss unchanged and verbs unchanged. The cat is easier to spot. Sprinting now has a cost for the cat: rats hear it coming from almost twice as far, so walking is the way to sneak up. Run `CGDD/Export Trace Docs`.
+
+## Interaction 053 — Rat "spidey sense" when the cat is within 10 m
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Players said the cat's proximity isn't clear. Experiment with a visual cue: when the cat is within 10 m of a rat, show a tingling "spidey sense", for example a brighter light that flashes briefly as the cat gets near.
+- What changed:
+  - New `SRCatSense` (added to every player by `SRRole.OnNetworkSpawn`, next to `SRMoveAudio`). It only runs on the local, living rat's own screen; the cat and ghost rats never see it. It measures the distance to the nearest cat locally, counting the player cat and any active cat bots. Positions are already synced, so there are no new network messages. Rat and cat on opposite sides of the ground (sewer vs street) don't trigger it (`SenseThroughGround` false).
+  - Entering range (`SenseRange` 10 m): a brief warm white flash over the screen with bright edges, fading over `FlashSeconds` 0.45 s (`FlashAlpha` 0.55). It re-arms only after the cat has left `RearmRange` 12 m and `FlashCooldown` 4 s has passed, so it doesn't flicker at the boundary.
+  - While the cat stays in range: a warm glow around the screen edges pulses like a heartbeat, brighter and faster the closer the cat is (`GlowAlpha` 0.5; 1.2 Hz at 10 m → 4.5 Hz up close). Short "tingle" streaks poke in from the edges and reshuffle every 0.06–0.16 s. `DirectionBias` 0.6 puts most of them on the cat's side of the screen (top = in front), so the sense hints at the direction without giving an exact position.
+  - `SRHud` draws it right after the ghost vignette and before the HUD panels, so text stays readable. The colour is a warm yellow-white, distinct from the cold ghost border and the red "caught" flash.
+- Checked in single-player Play mode with `CatBot_0`: rat placed 5 m behind the bot → flash on entry (wash + edge glow + streaks toward the bot), then a steady pulsing edge glow; nothing at the spawn, about 37 m away. After a first look, the glow's minimum at 10 m was raised (it was too faint) and the streaks were made thicker.
+- Result: Win/loss unchanged. Rats now get a clear warning when the cat is within 10 m, including when it's behind them or out of sight around a corner. It's experimental; the tunables are at the top of `SRCatSense`. Run `CGDD/Export Trace Docs`.
+
+## Interaction 054 — Spidey sense: gradual brightness from 14 m, no abrupt flash
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Keep the streaks, but the brightness is too bright and abrupt when the cat gets near. Between 14 m and 10 m it should brighten gradually, following proximity.
+- What changed (`SRCatSense`):
+  - The glow now follows distance on a continuous curve. Nothing beyond `GlowStartRange` 14 m; from 14 m to 10 m it eases in (smoothstep) to `GlowAtSenseRange` 0.35 of full; inside 10 m it rises linearly to full at the rat. `GlowFadeSpeed` 0.9 per second caps how fast the brightness can change, so even a sprinting cat fades in instead of popping.
+  - `GlowAlpha` 0.5 → 0.34 (maximum at point-blank). At 10 m the edge glow is now about 0.12 opacity (it was 0.3, appearing instantly).
+  - The 10 m "flash" no longer covers the screen. It is a soft swell of the edge glow only, rising and falling on a sine over `FlashSeconds` 0.9 s, peak `FlashAlpha` 0.28 (was a 0.45 s full-screen wash at up to 0.55).
+  - Streaks unchanged in look, but they fade in and out over about 0.4 s when the cat crosses 10 m, and their number, length and flicker rate follow a separate 10 m → 0 m closeness, so the softer glow ramp doesn't shrink them.
+- Checked in single-player Play mode with `CatBot_0` frozen (its script disabled) and the rat placed behind it: 15 m nothing; 13 m and 11 m faint warm edges; at 9 m a soft edge swell on entry, then a light glow plus streaks; at 5 m warmer edges and more streaks. No full-screen brightening at any distance.
+- Result: Win/loss and verbs unchanged; the warning now starts earlier and builds smoothly instead of switching on at 10 m. Run `CGDD/Export Trace Docs`.

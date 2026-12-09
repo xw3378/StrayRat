@@ -1,7 +1,8 @@
-// @role 每个玩家身上的移动声（SRRole 生成时自动加上）：猫走路声（老鼠离猫近了听得到，冲刺时快一点）；老鼠在街上冲刺的跑步声；老鼠在下水道里走动 / 冲刺的趟水声。鬼魂没有脚步声。
+// @role 每个玩家身上的移动声（SRRole 生成时自动加上）：猫走路声（老鼠离猫近了听得到）、猫冲刺声（更响、步子更快、传得更远）；老鼠在街上冲刺的跑步声；老鼠在下水道里走动 / 冲刺的趟水声。鬼魂没有脚步声。
 //       别人的是 3D 声（越远越小，超出范围听不到）；自己的是 2D、小一点。一个在下水道、一个在街上时隔着地面，几乎听不到。
 // @calls SRRole SRAudio SRSewerAtmosphere
 // @tune CatWalkHearRange:float:4-30:猫走路声能传多远（米）
+// @tune CatRunHearRange:float:8-40:猫冲刺声能传多远（米），比走路远
 // @tune RatRunHearRange:float:4-40:老鼠跑步 / 趟水声能传多远（米）
 // @tune RatWalkHearRange:float:2-30:老鼠走路声能传多远（米），和猫听到走路脚步的距离一致
 // @tune SelfScale:float:0-1:自己听自己的脚步声有多大（相对别人听到的）
@@ -14,6 +15,7 @@ namespace StrayRat
     public sealed class SRMoveAudio : MonoBehaviour
     {
         public const float CatWalkHearRange = 14f;
+        public const float CatRunHearRange = 26f;
         public const float RatRunHearRange = 18f;
         public const float RatWalkHearRange = 9f;
         public const float SelfScale = 0.45f;   // 自己的脚步声一直在耳边，再压低一点
@@ -59,12 +61,19 @@ namespace StrayRat
             {
                 if (_role.IsCat)
                 {
-                    if (_speed > 0.5f)
+                    if (_speed > 0.5f && _role.Sprinting)
+                    {
+                        // 冲刺：单独一条更响、步子更快的循环（-18.5 LUFS vs 走路 -25），传得更远 ——
+                        // 老鼠隔着大半条街就能听到猫在追，走路才是偷偷靠近的办法。
+                        want = "CatRunLoop";
+                        volume = SRAudio.CatRunVolume;
+                        range = CatRunHearRange;
+                    }
+                    else if (_speed > 0.5f)
                     {
                         want = "CatWalkLoop";
                         volume = SRAudio.CatWalkVolume;
                         range = CatWalkHearRange;
-                        pitch = _role.Sprinting ? 1.25f : 1f;
                     }
                 }
                 else if (_role.IsRat && !_role.Caught)
@@ -112,7 +121,7 @@ namespace StrayRat
 
             _src.spatialBlend = self ? 0f : 1f;
             // 猫的脚步对老鼠是「提醒」：用提醒的衰减（近一点就听得清）；其余脚步线性衰减。
-            if (want == "CatWalkLoop") SRAudio.AlertRolloff(_src, range);
+            if (want == "CatWalkLoop" || want == "CatRunLoop") SRAudio.AlertRolloff(_src, range);
             else
             {
                 _src.rolloffMode = AudioRolloffMode.Linear;

@@ -1,11 +1,12 @@
 // @role 声音总管：读 Resources/StrayRat/Audio 里的音效，放一次性的 3D 音效（叼奶酪、下井、猫扑）；标题页和 READY 页放背景音乐（开局淡出，下一次 READY 再淡入）；人在下水道里才放下水道环境声，并关掉场景里旧的水流 / 滴水声源。
 //       响度直接做进了音效文件里（按人耳听感 LUFS 调好）：提醒别人的声音（惨叫 / 猫扑 -12，吱 / 易拉罐 / 喷雾警报 -14~-15，鸽子 -16）最响；
-//       叼奶酪 / 下井 -18~-19；跑 -24、猫走路 -25、趟水 -27、老鼠走路 -28、音乐 -27；下水道环境声 -33 最轻。下面的音量只是在这之上的微调（1 = 原样）。
+//       叼奶酪 / 下井 -18~-19；猫冲刺 -18.5、跑 -24、猫走路 -25、趟水 -27、老鼠走路 -28、音乐 -27；下水道环境声 -33 最轻。下面的音量只是在这之上的微调（1 = 原样）。
 //       提醒类的声音用 AlertRolloff：近处满音量、越远越小但大半个范围里都听得清，不再是一离开 2 米就线性往下掉。
 // @calls SRHud SRSewerAtmosphere SRSewerDrip
 // @tune MusicVolume:float:0-1:背景音乐（最轻）
 // @tune SewerAmbienceVolume:float:0-1:下水道环境声（只在下水道里）
 // @tune CatWalkVolume:float:0-1:猫走路声，老鼠离猫近了才听得到
+// @tune CatRunVolume:float:0-1:猫冲刺的脚步声（文件比走路响约 6.5 dB、步子快 30%），传得比走路远
 // @tune RatWalkVolume:float:0-1:老鼠在街上普通走路的脚步声（比跑步轻）
 // @tune WadeVolume:float:0-1:在下水道里走动的趟水声
 // @tune RatRunVolume:float:0-1:老鼠冲刺的跑步声（比走路响）
@@ -32,6 +33,7 @@ namespace StrayRat
         public const float MusicVolume = 1f;
         public const float SewerAmbienceVolume = 1f;
         public const float CatWalkVolume = 1f;
+        public const float CatRunVolume = 1f;       // CatRunLoop 文件本身比走路响 6.5 dB（-18.5 LUFS）
         public const float RatWalkVolume = 1f;
         public const float WadeVolume = 0.8f;        // 普通走；冲刺时 ×1.25 = 1
         public const float RatRunVolume = 1f;

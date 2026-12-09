@@ -607,3 +607,46 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: The pounce isn't noticeable enough; make it faster and shorter.
 - What changed: `SRMover.pounceBoost` 1.5 → 3.5, `pounceSeconds` 0.2 → 0.12 (the prefab doesn't override them). From a walk (3.1 m/s) the cat now shoots about 1.3 m forward in 0.12 s, about 0.9 m further than walking would carry it (before: about 0.9 m over 0.2 s, only about 0.3 m extra). From a sprint (4.65 m/s), about 2 m.
 - Result: Win/loss and verbs unchanged; the pounce reaches further and reads as a lunge.
+
+## Interaction 052 — New walking cat model (faces forward, bigger), louder and farther-carrying cat sprint
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Replace the cat model with the new `cat-walking` asset. Make sure the cat walks the right way (it used to face backwards from the direction it moved). Make the cat visibly bigger; players said it was too small and hard to notice from a rat's eye level. When the cat sprints, rats should hear it, from farther away than walking, and sprinting should sound louder than walking.
+- Asset: `Assets/Art/cat-walking/` (`source/anda.fbx` from 3ds Max: CAT rig with 33 bones, one skinned mesh, and an in-place 0.83 s walk loop called `Take 001`; textures albedo / normal / metallic / roughness). New audio `Resources/StrayRat/Audio/CatRunLoop.ogg`: made from `CatWalkLoop` with steps 30% faster and levelled to −18.5 LUFS (walk is −25), peak −1.3 dBFS.
+- Cause of the backwards cat: the old `Cat.obj` was turned 180° on the assumption that characters move along −Z, but `SRMover` and `SRCatBot` both move along `transform.forward` (+Z), so the turn put the tail first.
+- What changed:
+  - `SRBuild`: the cat now uses `anda.fbx`, imported as Generic with an avatar and the walk looping (the rat's import setup is shared as `EnsureAnimatedModelImport`). New `BuildCatModel`, used by the player's `CatBody` and the three cat bots: it adds an Animator with a one-state `CatWalk.controller` ("Walk"); points the head along +Z by measuring the front-paw bones against the tail bones, with no hard-coded angle; scales to `CatModelHeight` 0.60 m; and centres the model with its feet on the ground. The old procedural leg rig (`RigCat`) and the 180° turn (`FaceForward180`) are gone. The cat material uses the new albedo + normal map.
+  - Size: the model is 0.60 m tall (was 0.42), × 1.12 from `SRRole` ≈ 0.67 m in game, about 1.4× the old cat. Only the visual is bigger; the cat's collider and eye height are unchanged.
+  - `SRRole`: a textured cat is no longer multiplied by a near-black tint (0.16, 0.14, 0.13); it shows the texture (dark grey fur, amber eyes) so it stands out at dusk. An untextured cat stays dark.
+  - `SRCatAnim`: rewritten to drive the Animator like `SRRatAnim`. Playback speed follows how fast the cat actually moves (`referenceSpeed` 1.9 m/s = ×1; walk ≈ ×1.6, sprint ≈ ×2.4, capped at `maxPlaybackRate` 2.6). When the cat stops, the bones blend back to the model's standing pose. The 4-bone procedural gait remains only as a fallback when there is no Animator.
+  - `SRMoveAudio`: a sprinting cat plays `CatRunLoop` (louder, faster steps) out to `CatRunHearRange` 26 m. Walking stays `CatWalkLoop` at 14 m (the old sprint was only the walk loop pitched up, at the same volume and range). Both use the alert roll-off, so rats hear them clearly across most of the range. `SRAudio.CatRunVolume` 1.0 is a trim; the file carries the level.
+  - `SRShowcaseRecorder`: drives the cat's Animator and uses the same tint as `SRRole`.
+- Checked: `Build Scene (3P)` logged a facing correction of 0.4° for all four cats (player prefab + three bots), with no warnings. Showcase stills show the cat moving head first with its legs animating, more than twice a rat's height.
+- Result: Win/loss unchanged and verbs unchanged. The cat is easier to spot. Sprinting now has a cost for the cat: rats hear it coming from almost twice as far, so walking is the way to sneak up. Run `CGDD/Export Trace Docs`.
+
+## Interaction 053 — Rat "spidey sense" when the cat is within 10 m
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Players said the cat's proximity isn't clear. Experiment with a visual cue: when the cat is within 10 m of a rat, show a tingling "spidey sense", for example a brighter light that flashes briefly as the cat gets near.
+- What changed:
+  - New `SRCatSense` (added to every player by `SRRole.OnNetworkSpawn`, next to `SRMoveAudio`). It only runs on the local, living rat's own screen; the cat and ghost rats never see it. It measures the distance to the nearest cat locally, counting the player cat and any active cat bots. Positions are already synced, so there are no new network messages. Rat and cat on opposite sides of the ground (sewer vs street) don't trigger it (`SenseThroughGround` false).
+  - Entering range (`SenseRange` 10 m): a brief warm white flash over the screen with bright edges, fading over `FlashSeconds` 0.45 s (`FlashAlpha` 0.55). It re-arms only after the cat has left `RearmRange` 12 m and `FlashCooldown` 4 s has passed, so it doesn't flicker at the boundary.
+  - While the cat stays in range: a warm glow around the screen edges pulses like a heartbeat, brighter and faster the closer the cat is (`GlowAlpha` 0.5; 1.2 Hz at 10 m → 4.5 Hz up close). Short "tingle" streaks poke in from the edges and reshuffle every 0.06–0.16 s. `DirectionBias` 0.6 puts most of them on the cat's side of the screen (top = in front), so the sense hints at the direction without giving an exact position.
+  - `SRHud` draws it right after the ghost vignette and before the HUD panels, so text stays readable. The colour is a warm yellow-white, distinct from the cold ghost border and the red "caught" flash.
+- Checked in single-player Play mode with `CatBot_0`: rat placed 5 m behind the bot → flash on entry (wash + edge glow + streaks toward the bot), then a steady pulsing edge glow; nothing at the spawn, about 37 m away. After a first look, the glow's minimum at 10 m was raised (it was too faint) and the streaks were made thicker.
+- Result: Win/loss unchanged. Rats now get a clear warning when the cat is within 10 m, including when it's behind them or out of sight around a corner. It's experimental; the tunables are at the top of `SRCatSense`. Run `CGDD/Export Trace Docs`.
+
+## Interaction 054 — Spidey sense: gradual brightness from 14 m, no abrupt flash
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Keep the streaks, but the brightness is too bright and abrupt when the cat gets near. Between 14 m and 10 m it should brighten gradually, following proximity.
+- What changed (`SRCatSense`):
+  - The glow now follows distance on a continuous curve. Nothing beyond `GlowStartRange` 14 m; from 14 m to 10 m it eases in (smoothstep) to `GlowAtSenseRange` 0.35 of full; inside 10 m it rises linearly to full at the rat. `GlowFadeSpeed` 0.9 per second caps how fast the brightness can change, so even a sprinting cat fades in instead of popping.
+  - `GlowAlpha` 0.5 → 0.34 (maximum at point-blank). At 10 m the edge glow is now about 0.12 opacity (it was 0.3, appearing instantly).
+  - The 10 m "flash" no longer covers the screen. It is a soft swell of the edge glow only, rising and falling on a sine over `FlashSeconds` 0.9 s, peak `FlashAlpha` 0.28 (was a 0.45 s full-screen wash at up to 0.55).
+  - Streaks unchanged in look, but they fade in and out over about 0.4 s when the cat crosses 10 m, and their number, length and flicker rate follow a separate 10 m → 0 m closeness, so the softer glow ramp doesn't shrink them.
+- Checked in single-player Play mode with `CatBot_0` frozen (its script disabled) and the rat placed behind it: 15 m nothing; 13 m and 11 m faint warm edges; at 9 m a soft edge swell on entry, then a light glow plus streaks; at 5 m warmer edges and more streaks. No full-screen brightening at any distance.
+- Result: Win/loss and verbs unchanged; the warning now starts earlier and builds smoothly instead of switching on at 10 m. Run `CGDD/Export Trace Docs`.

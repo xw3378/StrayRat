@@ -1,6 +1,7 @@
 // @role 一键生成 Stray Rat 的 3 人联机场景与玩家预制体：小街区、合作门、3 块奶酪、出生点、网络对象。
-// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud SRLeverGlow SRCatBot SRLevelDirector SRMouseHole SRFridge SRRatAnim NetBootstrap NetConfig
+// @calls SRGame SRRole SRMover SRRat SRCat SRCheese SRHud SRLeverGlow SRCatBot SRLevelDirector SRMouseHole SRFridge SRRatAnim SRCatAnim NetBootstrap NetConfig
 // @tune StreetLength:float:20-60:街景背景沿 Z 方向的长度（米）
+// @tune CatModelHeight:float:0.3-1:猫模型的高度（米，耳尖到脚底；运行时再 ×1.12），只放大外观不改碰撞体
 
 using System;
 using System.Collections.Generic;
@@ -35,7 +36,14 @@ namespace StrayRat.EditorTools
         private const string ConfigPath = "Assets/Settings/NetConfig.asset";
         private const string PrefabListPath = "Assets/DefaultNetworkPrefabs.asset";
 
-        private const string CatModelPath = "Assets/Art/CatMouse/Models/Cat.obj";
+        // 猫：cat-walking/anda.fbx —— 3ds Max CAT 骨骼 + 一段原地走路循环（Take 001，0.83 秒）。
+        private const string CatModelPath = "Assets/Art/cat-walking/source/anda.fbx";
+        private const string CatNrmPath = "Assets/Art/cat-walking/textures/Default_OBJ_normal.png";
+        private const string CatControllerPath = "Assets/Art/cat-walking/CatWalk.controller";
+        private const string CatClipName = "Take 001";
+        // 猫模型的高度（耳尖到脚底）。SRRole 运行时再 ×1.12，最终约 0.67 米 —— 老鼠（约 0.3 米）眼里是个大家伙。
+        // 原来是 0.42：老鼠贴地看过去太小、太不显眼（玩家反馈）。只放大外观，碰撞体不变。
+        public const float CatModelHeight = 0.60f;
 
         // 带骨骼、带一段跑动循环的老鼠（从 rat-animated/source/RAT.zip 里解出来的）。
         private const string RatModelPath = "Assets/Art/rat-animated/source/RAT.fbx";
@@ -62,7 +70,7 @@ namespace StrayRat.EditorTools
         /// <summary>猫的眼高（米）。只比老鼠高 7 公分，两个都还是「脚边的小动物」。</summary>
         public const float CatEyeHeight = 0.31f;
 
-        private const string CatAlbedoPath = "Assets/Art/CatMouse/Textures/Cat_albedo.jpeg";
+        private const string CatAlbedoPath = "Assets/Art/cat-walking/textures/Default_OBJ_albedo.jpg";
         private const string CatEyePath = "Assets/Art/CatMouse/Textures/Cat_albedo.png";
         private const string CheeseAlbedoPath = "Assets/Art/CatMouse/Textures/Cheese_albedo.png";
         private const string BuildingTexPath = "Assets/Art/Street/building 1.jpg";
@@ -158,6 +166,15 @@ namespace StrayRat.EditorTools
             Material sewerWaterMat = MakeWaterMat("SewerWater", SewerWaterPath);
 
             EnsureRatModelImport();
+            EnsureAnimatedModelImport(CatModelPath, CatNrmPath, "猫");
+            var catNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(CatNrmPath);
+            if (catNrm != null)
+            {
+                catMat.SetTexture("_BumpMap", catNrm);
+                catMat.EnableKeyword("_NORMALMAP");
+            }
+            catMat.SetFloat("_Glossiness", 0.3f);
+            EditorUtility.SetDirty(catMat);
             GameObject playerPrefab = BuildPlayerPrefab(bodyMat, catMat, catEyeMat, cheeseMat);
             RegisterPrefab(playerPrefab);
 
@@ -239,7 +256,7 @@ namespace StrayRat.EditorTools
             // 老鼠身体：rat-animated 的骨骼模型 + 跑动循环；找不到模型时退回原来的胶囊。
             GameObject body = BuildRatBody(root.transform, bodyMat);
 
-            // 猫身体：GameTwo 的静态模型 + 程序化生成的 4 根腿骨（Cat.obj 本身没有骨骼），默认隐藏
+            // 猫身体：cat-walking 的骨骼模型 + 走路循环（BuildCatModel），默认隐藏
             GameObject catVisual = BuildCatBody(root.transform, catMat, catEyeMat);
             catVisual.SetActive(false);
 
@@ -315,17 +332,23 @@ namespace StrayRat.EditorTools
         /// </summary>
         private static void EnsureRatModelImport()
         {
-            var normal = AssetImporter.GetAtPath(RatNrmPath) as TextureImporter;
+            EnsureAnimatedModelImport(RatModelPath, RatNrmPath, "老鼠");
+        }
+
+        /// <summary>带骨骼 + 一段循环动画的 FBX（老鼠、猫）共用的导入设置。</summary>
+        private static void EnsureAnimatedModelImport(string modelPath, string nrmPath, string what)
+        {
+            var normal = AssetImporter.GetAtPath(nrmPath) as TextureImporter;
             if (normal != null && normal.textureType != TextureImporterType.NormalMap)
             {
                 normal.textureType = TextureImporterType.NormalMap;
                 normal.SaveAndReimport();
             }
 
-            var model = AssetImporter.GetAtPath(RatModelPath) as ModelImporter;
+            var model = AssetImporter.GetAtPath(modelPath) as ModelImporter;
             if (model == null)
             {
-                Debug.LogWarning("[SR] 找不到 " + RatModelPath + "（RAT.zip 解压了吗？）—— 老鼠先用胶囊。");
+                Debug.LogWarning("[SR] 找不到" + what + "模型 " + modelPath);
                 return;
             }
 
@@ -340,7 +363,7 @@ namespace StrayRat.EditorTools
             }
             if (model.materialImportMode != ModelImporterMaterialImportMode.None)
             {
-                model.materialImportMode = ModelImporterMaterialImportMode.None;   // 材质由下面 BuildRatBody 给
+                model.materialImportMode = ModelImporterMaterialImportMode.None;   // 材质由 BuildRatBody / BuildCatModel 给
                 dirty = true;
             }
 
@@ -409,16 +432,16 @@ namespace StrayRat.EditorTools
         /// 生成/刷新那个只有一个 "Run" 状态的控制器。重复执行时先清空旧状态，
         /// 免得每跑一次 SRBuild 就多叠一份。
         /// </summary>
-        private static RuntimeAnimatorController EnsureRatController(AnimationClip clip)
+        private static RuntimeAnimatorController EnsureLoopController(string path, string stateName, AnimationClip clip)
         {
-            AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(RatControllerPath);
+            AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(path);
             if (controller == null)
             {
-                controller = AnimatorController.CreateAnimatorControllerAtPath(RatControllerPath);
+                controller = AnimatorController.CreateAnimatorControllerAtPath(path);
             }
             if (controller == null)
             {
-                Debug.LogWarning("[SR] 建不出 AnimatorController：" + RatControllerPath);
+                Debug.LogWarning("[SR] 建不出 AnimatorController：" + path);
                 return null;
             }
 
@@ -429,7 +452,7 @@ namespace StrayRat.EditorTools
                 sm.RemoveState(old[i].state);
             }
 
-            AnimatorState state = sm.AddState("Run");
+            AnimatorState state = sm.AddState(stateName);
             state.motion = clip;
             state.speed = 1f;
             sm.defaultState = state;
@@ -487,7 +510,7 @@ namespace StrayRat.EditorTools
             AnimationClip runClip = FindClip(RatModelPath, "Scene");
             if (runClip != null)
             {
-                RuntimeAnimatorController controller = EnsureRatController(runClip);
+                RuntimeAnimatorController controller = EnsureLoopController(RatControllerPath, "Run", runClip);
                 if (controller != null)
                 {
                     Animator animator = model.GetComponent<Animator>();
@@ -517,160 +540,92 @@ namespace StrayRat.EditorTools
             return body;
         }
 
-        /// <summary>猫：实例化静态模型 → 定高贴地 → 加一套程序化腿骨。</summary>
+        /// <summary>玩家的猫身体：CatBody 下挂一只带走路动画的猫（见 BuildCatModel）。</summary>
         private static GameObject BuildCatBody(Transform parent, Material bodyMat, Material eyeMat)
         {
             var holder = new GameObject("CatBody");
             holder.transform.SetParent(parent, false);
 
-            GameObject model = SpawnModelChild(CatModelPath, holder.transform);
-            if (model == null)
+            if (BuildCatModel(holder.transform, bodyMat, eyeMat) == null)
             {
                 Debug.LogWarning("[SR] 找不到猫模型：" + CatModelPath + " —— 猫会是个空壳。");
                 return holder;
             }
 
-            AssignCatMaterials(model, bodyMat, eyeMat);
-
-            // 猫只比老鼠高一点（42 公分 vs 30 公分）—— 两者都还是「脚边的小动物」。
-            // 用包围盒定高，别写死缩放：模型换了、单位变了都不会崩。
-            FitToHeight(model, 0.42f);
-            Bounds catB = WorldBounds(model);
-            model.transform.position += Vector3.up * (-catB.min.y);
-
-            RigCat(model, holder);
+            holder.AddComponent<SRCatAnim>();
             return holder;
         }
 
         /// <summary>
-        /// Cat.obj 是 203 个碎片、身体和腿连在一个连通块里的静态网格，切不出四条腿，
-        /// 也没有骨骼可继承。这里按「越往下越像腿」做一次平滑蒙皮：
-        /// 下方顶点按离哪个腿根最近分到 4 根骨，往上逐渐还给根骨 —— 连续的权重不会把网格撕开。
+        /// 猫模型（玩家和猫 bot 共用）：实例化 anda.fbx → 材质 → 接走路循环的 Animator →
+        /// 按骨骼摆正朝向（头朝 +Z）→ 定高 → 水平居中、脚底贴在 parent 的高度上。
         /// </summary>
-        private static void RigCat(GameObject model, GameObject holder)
+        private static GameObject BuildCatModel(Transform parent, Material bodyMat, Material eyeMat)
         {
-            MeshFilter mf = model.GetComponentInChildren<MeshFilter>(true);
-            if (mf == null)
+            GameObject model = SpawnModelChild(CatModelPath, parent);
+            if (model == null) return null;
+
+            AssignCatMaterials(model, bodyMat, eyeMat);
+            foreach (SkinnedMeshRenderer smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                Debug.LogWarning("[SR] 猫模型上没有 MeshFilter，跳过蒙皮。");
+                smr.updateWhenOffscreen = true;
+            }
+
+            AnimationClip walk = FindClip(CatModelPath, CatClipName);
+            if (walk != null)
+            {
+                RuntimeAnimatorController controller = EnsureLoopController(CatControllerPath, "Walk", walk);
+                if (controller != null)
+                {
+                    Animator animator = model.GetComponent<Animator>();
+                    if (animator == null) animator = model.AddComponent<Animator>();
+                    animator.avatar = FindAvatar(CatModelPath);
+                    animator.runtimeAnimatorController = controller;
+                    animator.applyRootMotion = false;
+                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                }
+            }
+            else
+            {
+                Debug.LogWarning("[SR] anda.fbx 里没找到走路动画 " + CatClipName + "，猫会滑着走。");
+            }
+
+            FaceAlongSpine(model, parent);
+            FitToHeight(model, CatModelHeight);
+
+            Bounds b = WorldBounds(model);
+            Vector3 origin = parent.position;
+            model.transform.position += new Vector3(origin.x - b.center.x, origin.y - b.min.y, origin.z - b.center.z);
+            return model;
+        }
+
+        /// <summary>
+        /// 让猫头朝 parent 的 +Z（SRMover / SRCatBot 都沿 transform.forward 移动）。
+        /// 不写死角度：直接量骨骼 —— 前爪（CATRig?ArmPalm）在前、尾巴（CATRigTail*）在后，
+        /// 两者连线就是身体朝向。旧 Cat.obj 的朝向靠一句「转 180°」，转反了，猫一直倒着走。
+        /// </summary>
+        private static void FaceAlongSpine(GameObject model, Transform parent)
+        {
+            Vector3 front = Vector3.zero, back = Vector3.zero;
+            int nf = 0, nb = 0;
+            foreach (Transform t in model.GetComponentsInChildren<Transform>(true))
+            {
+                if (t.name.Contains("ArmPalm")) { front += t.position; nf++; }
+                else if (t.name.Contains("Tail")) { back += t.position; nb++; }
+            }
+            if (nf == 0 || nb == 0)
+            {
+                Debug.LogWarning("[SR] 猫模型里找不到前爪 / 尾巴骨骼，朝向没法校正。");
                 return;
             }
 
-            MeshRenderer mr = mf.GetComponent<MeshRenderer>();
-            Material[] mats = mr != null ? mr.sharedMaterials : null;
-            Mesh source = mf.sharedMesh;
-            if (source == null) return;
+            Vector3 dir = front / nf - back / nb;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 1e-8f) return;
 
-            // Cat.obj 的脸朝 +Z，而角色前进方向是 -Z（老鼠模型正好相反，所以它不用转）。
-            // 不转的话猫会倒着跑 —— 相机在正后方看到的是它的脸。
-            FaceForward180(model);
-
-            // 顶点要读出来算权重，而且 bindposes 必须写到网格上 —— 复制一份，别污染资产。
-            Mesh skinned = UnityEngine.Object.Instantiate(source);
-            skinned.name = source.name + "_rigged";
-
-            // 必须落成资产文件：预制体不能引用运行时临时对象，
-            // 否则保存后 sharedMesh 会被清成 null —— 猫会站着不动，腿骨也全是空的。
-            string rigPath = Path.GetDirectoryName(CatModelPath).Replace('\\', '/') + "/CatRigged.asset";
-            AssetDatabase.DeleteAsset(rigPath);
-            AssetDatabase.CreateAsset(skinned, rigPath);
-
-            Vector3[] verts = skinned.vertices;
-            Bounds b = skinned.bounds;
-
-            // 腿大约占最下面 37% 的高度（量过 Cat.obj：腿到 0.15，全身 0.49）。
-            float legTop = Mathf.Lerp(b.min.y, b.max.y, 0.37f);
-            float span = Mathf.Max(0.001f, legTop - b.min.y);
-
-            float side = Mathf.Max(0.02f, b.extents.x * 0.65f);
-            float frontZ = Mathf.Lerp(b.center.z, b.max.z, 0.55f);
-            float backZ = Mathf.Lerp(b.min.z, b.center.z, 0.62f);
-
-            Transform meshTf = mf.transform;
-
-            var boneRoot = new GameObject("CatRig").transform;
-            boneRoot.SetParent(meshTf, false);
-            boneRoot.localPosition = Vector3.zero;
-            boneRoot.localRotation = Quaternion.identity;
-
-            var legs = new Transform[4];
-            string[] names = { "LegFL", "LegFR", "LegBL", "LegBR" };
-            Vector3[] pivots =
-            {
-                new Vector3(-side, legTop, frontZ),
-                new Vector3(side, legTop, frontZ),
-                new Vector3(-side, legTop, backZ),
-                new Vector3(side, legTop, backZ),
-            };
-            for (int i = 0; i < 4; i++)
-            {
-                var go = new GameObject(names[i]);
-                go.transform.SetParent(boneRoot, false);
-                go.transform.localPosition = pivots[i];
-                legs[i] = go.transform;
-            }
-
-            var bones = new Transform[5];
-            bones[0] = boneRoot;                       // 0 = 躯干
-            for (int i = 0; i < 4; i++) bones[i + 1] = legs[i];
-
-            var weights = new BoneWeight[verts.Length];
-            for (int v = 0; v < verts.Length; v++)
-            {
-                Vector3 p = verts[v];
-                float h = Mathf.Clamp01((legTop - p.y) / span);
-
-                if (h <= 0.001f)
-                {
-                    weights[v].boneIndex0 = 0;
-                    weights[v].weight0 = 1f;
-                    continue;
-                }
-
-                int best = 0;
-                float bestD = float.MaxValue;
-                for (int i = 0; i < 4; i++)
-                {
-                    float dx = p.x - pivots[i].x;
-                    float dz = p.z - pivots[i].z;
-                    float d = dx * dx + dz * dz;
-                    if (d < bestD) { bestD = d; best = i; }
-                }
-
-                // 到脚底最多交 90% 给腿骨，剩下的留在躯干上 —— 全给会让接缝处出现折痕。
-                float w = Mathf.SmoothStep(0f, 0.9f, h);
-                weights[v].boneIndex0 = best + 1;
-                weights[v].weight0 = w;
-                weights[v].boneIndex1 = 0;
-                weights[v].weight1 = 1f - w;
-            }
-
-            skinned.boneWeights = weights;
-
-            var smr = mf.gameObject.AddComponent<SkinnedMeshRenderer>();
-            smr.sharedMesh = skinned;
-            smr.bones = bones;
-            smr.rootBone = boneRoot;
-            if (mats != null) smr.sharedMaterials = mats;
-            smr.updateWhenOffscreen = true;
-            // WebGL 的 skin 权重上限按项目设置走，2 根骨足够而且最稳。
-            smr.quality = SkinQuality.Bone2;
-
-            var bindposes = new Matrix4x4[bones.Length];
-            for (int i = 0; i < bones.Length; i++)
-            {
-                bindposes[i] = bones[i].worldToLocalMatrix * meshTf.localToWorldMatrix;
-            }
-            skinned.bindposes = bindposes;
-            EditorUtility.SetDirty(skinned);
-
-            // 原来的静态渲染组件留着会和蒙皮重叠出双份。
-            UnityEngine.Object.DestroyImmediate(mf);
-            if (mr != null) UnityEngine.Object.DestroyImmediate(mr);
-
-            var anim = holder.GetComponent<SRCatAnim>();
-            if (anim == null) anim = holder.AddComponent<SRCatAnim>();
-            anim.Bind(legs);
+            float angle = Vector3.SignedAngle(dir, parent.forward, Vector3.up);
+            model.transform.RotateAround(model.transform.position, Vector3.up, angle);
+            Debug.Log($"[SR] 猫朝向校正 {angle:F1}°（头 → +Z）");
         }
 
         private static void AssignCatMaterials(GameObject cat, Material bodyMat, Material eyeMat)
@@ -2549,15 +2504,11 @@ namespace StrayRat.EditorTools
             root.transform.position = a;
             root.transform.rotation = Quaternion.LookRotation(new Vector3(b.x - a.x, 0f, b.z - a.z).normalized);
 
-            GameObject model = SpawnModelChild(CatModelPath, root.transform);
+            GameObject model = BuildCatModel(root.transform, catMat, catEyeMat);
             if (model != null)
             {
-                AssignCatMaterials(model, catMat, catEyeMat);
-                FitToHeight(model, 0.42f);
-                Bounds mb = WorldBounds(model);
-                model.transform.position += Vector3.up * (root.transform.position.y - mb.min.y);
-                // 机器人猫的位移由 SRCatBot 驱动，腿由同一套程序化骨骼按位移摆动。
-                RigCat(model, root);
+                // 机器人猫的位移由 SRCatBot 驱动，走路动画由 SRCatAnim 按位移调速 —— 和玩家的猫同一套。
+                root.AddComponent<SRCatAnim>();
             }
             else
             {
@@ -2752,22 +2703,6 @@ namespace StrayRat.EditorTools
             // 绕 Y 轴转不会改变高度范围，但模型轴心不在中心时仍可能差一点，再校一次。
             b = WorldBounds(go);
             go.transform.position += Vector3.up * (position.y - b.min.y);
-        }
-
-        /// <summary>
-        /// 把模型原地转 180°（绕 Y）。猫模型的脸朝 +Z，而角色前进方向是 -Z。
-        /// 绕自身枢轴转会把身体甩到一边（枢轴不在网格中心），所以转完按包围盒把 XZ 拉回去。
-        /// </summary>
-        private static void FaceForward180(GameObject model)
-        {
-            Bounds before = WorldBounds(model);
-            Vector3 centerBefore = before.center;
-
-            model.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-
-            Bounds after = WorldBounds(model);
-            model.transform.position += new Vector3(
-                centerBefore.x - after.center.x, 0f, centerBefore.z - after.center.z);
         }
 
         private static Bounds WorldBounds(GameObject go)

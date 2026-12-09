@@ -1,0 +1,12 @@
+intro|0|35|STRAY RAT|two rats, one cat, one street at dusk
+ratA|36|77|RAT A|Main Street - sniff out the cheese
+ratB|78|119|RAT B|Back Alley - carry it home
+cat|120|161|THE CAT|one pounce and a rat becomes a ghost
+chase|162|209|THE CHASE|Cross Street
+market|210|245|THE MARKET|aisles, shelves and a lever puzzle
+court|246|281|THE COURTYARD|a shortcut between street and alley
+sewer|282|323|THE SEWER|rats only - the hidden cheese stash
+north|324|359|NORTH ALLEY|flagstones, bins and nowhere to hide
+outro|360|395|COLLECT THE CHEESE|don't get caught
+diag_north|396|401|diag|
+diag_south|402|407|diag|

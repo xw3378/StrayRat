@@ -1,6 +1,6 @@
 // @role 玩家角色状态：谁是猫、谁是鼠、有没有被抓、是否正在冲刺、还剩多少耐力。全部由服务器写、所有人读。
 //       鬼魂老鼠在别人屏幕上：半透明白身体 + 脚下一圈往上飘的淡蓝白光点。联机开局前的 READY 也从这里发给服务器。
-// @calls SRMover SRRat SRCat SRGame SRHud
+// @calls SRMover SRRat SRCat SRGame SRHud SRMoveAudio SRCatSense
 // @tune SprintMaxSeconds:float:1-10:猫一次冲刺最长持续时间（秒）
 // @tune RatStaminaMultiplier:float:0.3-1.5:老鼠耐力上限 = 猫的 × 这个值（0.7 = 少 30%）
 // @tune StaminaPerSnack:int:0-100:每吃一份补耐力的食物，耐力上限多加几点（界面上满格是 100 点），每回合清零
@@ -164,6 +164,8 @@ namespace StrayRat
         {
             // 脚步 / 跑步 / 趟水声（每台机器各自放，按这个角色的网络状态和位置判断）。
             if (GetComponent<SRMoveAudio>() == null) gameObject.AddComponent<SRMoveAudio>();
+            // 老鼠的「蜘蛛感应」：猫进 10 米内屏幕闪一下 + 四周光晕（只在本机活着的老鼠屏幕上画）。
+            if (GetComponent<SRCatSense>() == null) gameObject.AddComponent<SRCatSense>();
 
             _role.OnValueChanged += HandleRoleChanged;
             _caught.OnValueChanged += HandleCaughtChanged;
@@ -448,7 +450,9 @@ namespace StrayRat
             {
                 bool textured = _bodyRenderer.sharedMaterial != null && _bodyRenderer.sharedMaterial.mainTexture != null;
                 if (isCat)
-                    _baseColor = new Color(0.16f, 0.14f, 0.13f, 1f);
+                    // 带贴图的猫（cat-walking）本身就是深灰猫配琥珀色眼睛：不再乘一层近黑色，
+                    // 否则在黄昏的街上几乎看不见（反馈：猫太不显眼）。没贴图时仍是深色。
+                    _baseColor = textured ? Color.white : new Color(0.16f, 0.14f, 0.13f, 1f);
                 else if (textured)
                     // 带贴图的老鼠模型：颜色是乘在贴图上的，只轻轻区分 A / B，别把毛色压黑。
                     _baseColor = Role == RoleRatA ? new Color(1.00f, 0.92f, 0.82f, 1f) : new Color(0.82f, 0.85f, 0.95f, 1f);
