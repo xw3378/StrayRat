@@ -1,4 +1,5 @@
 // @role 拥有者本地的移动与视角：WASD 走、按住右键转视角、Shift 申请冲刺（服务器批不批看耐力）、重力。
+//       鬼魂：不能冲刺，平时就是老鼠冲刺的速度；会飞（Space 上 / Shift 下）、穿墙，但穿不过地面、飞不出地图（街上最高 20 米，下水道里只在管廊里）。
 // @calls SRRole SRCat SRRat SRHud
 // @tune RatSpeed:float:2-8:老鼠移速（米/秒）
 // @tune CatSpeed:float:2-9:猫移速（米/秒），略高于老鼠才有追逐压力
@@ -7,7 +8,9 @@
 // @tune RatAcceleration:float:4-60:老鼠加速度（米/秒²），越大起步、急停、急转越利落
 // @tune CatAcceleration:float:4-60:猫加速度（米/秒²），比老鼠小，急转时会被甩开
 // @tune CatTurnMultiplier:float:0.3-1:猫转视角的速度倍率（老鼠为 1），越小猫转身越慢
-// @tune GhostSpeedMultiplier:float:0.5-2:被抓住后幽灵状态的移速倍率
+// @tune GhostSpeedMultiplier:float:0.5-2:鬼魂的移速 = 老鼠冲刺速度 × 这个倍率（1 = 和冲刺一样快；鬼魂本身不能冲刺）
+// @tune GhostVerticalSpeed:float:0.2-1.5:鬼魂上升 / 下降速度 = 鬼魂移速 × 这个比例
+// @tune GhostCeiling:float:4-40:鬼魂在街上最高能飞到多高（米，地面 = 0；楼高 16）
 // @tune CarrySpeedMultiplier:float:0.4-1:叼着奶酪时的移速倍率（0.75 = 慢 25%），叼着时也不能冲刺
 // @tune PounceBoost:float:1-6:猫扑的时候往前冲的速度倍率（3.5 = 平时的 3.5 倍）
 // @tune PounceSeconds:float:0.05-1:猫扑往前冲持续多久（秒）
@@ -57,7 +60,20 @@ namespace StrayRat
         [SerializeField] private float catTurnMultiplier = 0.8f;
 
         [Tooltip("幽灵状态移速倍率。")]
-        [SerializeField] private float ghostSpeedMultiplier = 1.1f;
+        [SerializeField] private float ghostSpeedMultiplier = 1f;
+
+        [Tooltip("鬼魂上升 / 下降的速度 = 鬼魂移速 × 这个比例。")]
+        [SerializeField] private float ghostVerticalSpeed = 0.6f;
+
+        [Tooltip("鬼魂在街上最高能飞到多高（米）。楼高 16 米，飞得过楼顶，但不会飞出画面太远。")]
+        [SerializeField] private float ghostCeiling = 20f;
+
+        // 鬼魂能去的范围（和 SRBlock / SRBuild 的常数一致：运行时引用不到编辑器程序集）。
+        private const float MapXMin = -26f, MapXMax = 120f, MapZMin = -40f, MapZMax = 30f;
+        private const float SewerXMin = 5f, SewerXMax = 77f, SewerHalfZ = 2.6f;
+        private const float SewerFloorY = -3.0f, SewerCeilY = -1.05f, UndergroundY = -1.2f;
+
+        private bool _ghostFlying;
 
         [Tooltip("叼着奶酪时的移速倍率（0.75 = 慢 25%）。叼着的时候也冲刺不了（SRRole）。猫才有机会在去下水道的路上截住这只老鼠。")]
         [SerializeField] private float carrySpeedMultiplier = 0.75f;
@@ -134,7 +150,12 @@ namespace StrayRat
                     speed = isCat ? catSprint : catSprint * ratSprintVsCat;
                 }
                 if (_role != null && _role.Carrying) speed *= carrySpeedMultiplier;
-                if (_role != null && _role.Caught) speed *= ghostSpeedMultiplier;
+                // 鬼魂：不能冲刺（服务器不批），但平时就是老鼠冲刺的速度。
+                if (_role != null && _role.Caught)
+                {
+                    float catSprint = catSpeed * sprintMultiplier;
+                    speed = catSprint * ratSprintVsCat * ghostSpeedMultiplier;
+                }
 
                 // 偷吃的那一秒多站住不动：食物给的是耐力，代价是这一秒的机动性。
                 if (_role != null && _role.Eating) speed = 0f;
@@ -234,7 +255,22 @@ namespace StrayRat
             }
             else _planarVelocity = Vector3.MoveTowards(_planarVelocity, targetVelocity, accel * Time.deltaTime);
 
-            if (_controller != null && _controller.enabled)
+            // 鬼魂：飞，穿墙（关掉角色控制器的碰撞），但穿不过地面、飞不出地图。
+            bool ghost = _role != null && _role.IsGhost;
+            if (ghost)
+            {
+                GhostFly(typing, speed);
+            }
+            else if (_ghostFlying)
+            {
+                // 不再是鬼魂（新回合 / 重生）：恢复碰撞和重力。
+                _ghostFlying = false;
+                _verticalSpeed = 0f;
+                if (_controller != null) _controller.enabled = true;
+            }
+
+            if (ghost) { }
+            else if (_controller != null && _controller.enabled)
             {
                 _verticalSpeed += gravity * Time.deltaTime;
                 if (_controller.isGrounded && _verticalSpeed < 0f) _verticalSpeed = -2f;
@@ -288,6 +324,64 @@ namespace StrayRat
             }
 
             eye.localPosition = new Vector3(0f, _eyeY - transform.position.y, 0f);
+        }
+
+        /// <summary>
+        /// 鬼魂的移动：WASD 水平飞（老鼠冲刺的速度），Space 上升、Shift 下降；没有重力，墙 / 楼 / 货架都穿得过去。
+        /// 限制：街上不低于地面（马路 / 人行道 / 店里地板）、不高于 ghostCeiling、不出地图边界；
+        /// 下水道里只能在管廊里（地面和下水道之间仍然穿不过 —— 换层还是走井盖 E）。
+        /// </summary>
+        private void GhostFly(bool typing, float speed)
+        {
+            if (!_ghostFlying)
+            {
+                _ghostFlying = true;
+                _verticalSpeed = 0f;
+            }
+            if (_controller != null && _controller.enabled) _controller.enabled = false;
+
+            float up = 0f;
+            if (!typing)
+            {
+                if (Input.GetKey(KeyCode.Space)) up += 1f;
+                if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) up -= 1f;
+            }
+            _verticalSpeed = Mathf.MoveTowards(_verticalSpeed, up * speed * ghostVerticalSpeed, ratAcceleration * Time.deltaTime);
+
+            Vector3 p = transform.position + (_planarVelocity + Vector3.up * _verticalSpeed) * Time.deltaTime;
+
+            if (transform.position.y < UndergroundY)
+            {
+                // 下水道：只在管廊里，地板到顶。
+                p.x = Mathf.Clamp(p.x, SewerXMin, SewerXMax);
+                p.z = Mathf.Clamp(p.z, -SewerHalfZ, SewerHalfZ);
+                p.y = Mathf.Clamp(p.y, SewerFloorY, SewerCeilY - _eyeHeight - 0.1f);
+            }
+            else
+            {
+                p.x = Mathf.Clamp(p.x, MapXMin, MapXMax);
+                p.z = Mathf.Clamp(p.z, MapZMin, MapZMax);
+                p.y = Mathf.Clamp(p.y, GhostGround(p), ghostCeiling);
+            }
+
+            transform.position = p;
+        }
+
+        /// <summary>
+        /// 鬼魂脚下的地面高度：马路 0、人行道 / 店里地板约 0.16–0.18。只认低于 0.3 米的面（地面），
+        /// 车顶、长椅、楼顶都不算 —— 那些是可以穿过去的东西。
+        /// </summary>
+        private float GhostGround(Vector3 p)
+        {
+            float ground = 0f;
+            var from = new Vector3(p.x, 0.6f, p.z);
+            RaycastHit[] hits = Physics.RaycastAll(from, Vector3.down, 1.2f, ~0, QueryTriggerInteraction.Ignore);
+            foreach (RaycastHit hit in hits)
+            {
+                if (hit.collider == null || hit.collider.transform.IsChildOf(transform)) continue;
+                if (hit.point.y < 0.3f && hit.point.y > ground) ground = hit.point.y;
+            }
+            return ground;
         }
 
         /// <summary>服务器用：把某个玩家瞬移回出生点。由 SRGame 通过 ClientRpc 调到拥有者机器上。</summary>

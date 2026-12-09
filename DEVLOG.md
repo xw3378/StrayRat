@@ -658,3 +658,13 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
 - Request: Remove the visual cat-sensing mechanic completely.
 - What changed: deleted `SRCatSense.cs` (and its `.meta`), which held the edge glow, the 10 m swell and the tingle streaks from Interactions 053–054. `SRRole.OnNetworkSpawn` no longer adds it, and `SRHud` no longer draws it after the ghost vignette (`@calls` headers updated). Nothing else depended on it: it added no network messages and nothing in the prefab or scene.
 - Result: back to the state before Interaction 053. Rats sense the cat only through its footsteps (walk 14 m, sprint 26 m) and by seeing it. Win/loss and verbs unchanged. Run `CGDD/Export Trace Docs`.
+
+## Interaction 052 — Ghost rats fly through walls at sprint speed
+
+- Date: 2026-12-09
+- Who asked: student
+- Request: Ghost rats can't sprint, but their normal speed is the sprint speed. They can fly, and fly through walls, but not through the ground or far off the map.
+- What changed:
+  - `SRMover`: a ghost's speed = rat sprint speed (cat speed × `sprintMultiplier` × `ratSprintVsCat` × `ghostSpeedMultiplier`, now 1; the prefab's 1.1 was changed to 1). Ghosts already couldn't sprint (the server refuses for caught rats). New `GhostFly`: the character controller is switched off, so walls, buildings, shelves and props don't block; no gravity; WASD flies horizontally; Space rises and Shift descends at `ghostVerticalSpeed` 0.6 × ghost speed. Limits on the street: map bounds x −26…120, z −40…30; never below the ground under the ghost (a downward ray that only counts surfaces under 0.3 m, so roads, pavements and shop floors count but car roofs, benches and rooftops don't); at most `ghostCeiling` 20 m (buildings are 16 m). In the sewer: inside the tunnel only (x 5…77, z ±2.6, floor to just under the ceiling). The street ground can't be passed through in either direction; manholes (E) still change level. When the rat stops being a ghost, collision and gravity come back.
+  - `SRHud`: ghost help panel and key line now say WASD fly / Space up / Shift down, and E levers / manhole. "Q mark cheese" is removed from the key line (Q marking had already been removed from `SRRat`).
+- Result: Win/loss unchanged. Ghosts are faster, free-roaming scouts.

@@ -311,7 +311,7 @@ MonoBehaviour:
   ratAcceleration: 30
   catAcceleration: 12
   catTurnMultiplier: 0.8
-  ghostSpeedMultiplier: 1.1
+  ghostSpeedMultiplier: 1
   carrySpeedMultiplier: 0.75
   pounceBoost: 3.5
   pounceSeconds: 0.05

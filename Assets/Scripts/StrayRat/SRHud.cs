@@ -793,7 +793,8 @@ namespace StrayRat
             { "LEFT CLICK", "SQUEAK  ·  THE CAT SEES IT TOO, USE IT TO LURE THE CAT AWAY" },
             { "R", "SNIFF FOR CHEESE" },
             { "E", "PULL LEVERS" },
-            { "WASD", "DRIFT AROUND" },
+            { "WASD", "FLY  ·  AS FAST AS A SPRINT, THROUGH WALLS" },
+            { "SPACE / SHIFT", "FLY UP / DOWN" },
             { "F", "POUR GREEN SPILL (IF YOU HAVE IT)" },
         };
 
@@ -1974,7 +1975,7 @@ namespace StrayRat
             }
             else if (me.Caught)
             {
-                keys = "WASD drift  ·  E levers  ·  R sniff  ·  left click squeak  ·  Q mark cheese  ·  T talk";
+                keys = "WASD fly  ·  space up  ·  shift down  ·  E levers / manhole  ·  R sniff  ·  left click squeak  ·  T talk";
                 if (me.HasSpill) keys += "  ·  F pour spill";
             }
             else

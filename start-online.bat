@@ -34,5 +34,5 @@ echo     https://some-random-words.trycloudflare.com
 echo That is your link. Open it yourself, click HOST, and send players the invite link it shows.
 echo The link stops working when you close this window, and changes every time you run this.
 echo.
-cloudflared tunnel --url http://localhost:%PORT%
+cloudflared tunnel --protocol http2 --url http://localhost:%PORT%
 pause
