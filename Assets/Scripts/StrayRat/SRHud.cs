@@ -790,7 +790,6 @@ namespace StrayRat
         private static readonly string[,] GhostControls =
         {
             { "T", "TEXT THE LIVING RAT  ·  ONLY THEY SEE IT" },
-            { "Q", "MARK THE NEAREST CHEESE FOR THE LIVING RAT" },
             { "LEFT CLICK", "SQUEAK  ·  THE CAT SEES IT TOO, USE IT TO LURE THE CAT AWAY" },
             { "R", "SNIFF FOR CHEESE" },
             { "E", "PULL LEVERS" },
@@ -1214,7 +1213,7 @@ namespace StrayRat
                 }
             }
 
-            var rect = new Rect(w * 0.5f - 320f * k, h - 128f * k, 640f * k, 44f * k);
+            var rect = new Rect(w * 0.5f - 370f * k, h - 142f * k, 740f * k, 56f * k);
 
             GUI.color = new Color(0f, 0f, 0f, 0.72f);
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
@@ -1222,9 +1221,9 @@ namespace StrayRat
             GUI.DrawTexture(new Rect(rect.x, rect.yMax - 2f, rect.width, 2f), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            var fieldStyle = new GUIStyle(Style(Mathf.RoundToInt(24f * k), Ink, TextAnchor.MiddleLeft))
+            var fieldStyle = new GUIStyle(Style(Mathf.RoundToInt(31f * k), Ink, TextAnchor.MiddleLeft))
             {
-                padding = new RectOffset(14, 14, 8, 8),
+                padding = new RectOffset(18, 18, 10, 10),
             };
 
             GUI.SetNextControlName("SRChatField");
@@ -1236,8 +1235,8 @@ namespace StrayRat
                 _focusChat = false;
             }
 
-            Text(rect.x, rect.y - 26f * k, "TELL THE LIVING RAT WHAT YOU SEE  ·  ENTER TO SEND  ·  ESC TO CLOSE",
-                Mathf.RoundToInt(18f * k), InkDim, TextAnchor.UpperLeft);
+            Text(rect.x, rect.y - 32f * k, "TELL THE LIVING RAT WHAT YOU SEE  ·  ENTER TO SEND  ·  ESC TO CLOSE",
+                Mathf.RoundToInt(21f * k), InkDim, TextAnchor.UpperLeft);
         }
 
         private int _chatOpenedFrame = -1;
@@ -1306,7 +1305,7 @@ namespace StrayRat
 
             float x = w * 0.042f;
             float lineY = h * 0.80f;
-            int size = Mathf.RoundToInt(22f * k);
+            int size = Mathf.RoundToInt(27f * k);
 
             for (int i = Chats.Count - 1; i >= 0; i--)
             {
@@ -1325,7 +1324,7 @@ namespace StrayRat
 
                 GUI.Label(new Rect(x, lineY, sz.x + 2f, sz.y), Chats[i].Text, st);
 
-                lineY -= 28f * k;
+                lineY -= 34f * k;
                 if (lineY < h * 0.5f) break;
             }
         }
@@ -1750,7 +1749,7 @@ namespace StrayRat
             else if (partner != null)
             {
                 step = "SCOUT FOR " + name;
-                sub = "Q MARKS THE NEAREST CHEESE  ·  T TO WARN ABOUT THE CAT  ·  R SNIFFS";
+                sub = "T TO WARN ABOUT THE CAT  ·  R SNIFFS  ·  LEFT CLICK SQUEAKS";
             }
             else
             {

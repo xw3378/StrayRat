@@ -1,0 +1,133 @@
+<!-- @role 店内谜题实景动图预览页：三段从真实运行的游戏里抓帧录成的 GIF，可直接插进 PPT。 -->
+<!DOCTYPE html>
+<html lang="en" data-page-node-id="dKCARmMRdCfMehzOhUioSN">
+<head data-page-node-id="S2bouxeXB0KONfXjxCI9Sh">
+<meta charset="utf-8" data-page-node-id="VieKVE36MtOVFIuqEfuFgK">
+<title>Indoor Store Puzzles — In-Game Motion Clips</title>
+<style>
+  :root{
+    --bg:#12100e; --panel:#1b1815; --line:#2e2925; --ink:#efe7dc; --dim:#a2968a; --hot:#e8641f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,"SF Pro Text","Helvetica Neue",Arial,sans-serif;
+       padding:38px 42px 54px}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:.2px}
+  .sub{color:var(--dim);font-size:13.5px;margin-bottom:30px;line-height:1.6}
+  .grid{display:grid;grid-template-columns:1fr;gap:26px;max-width:1000px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .card img{display:block;width:100%;height:auto;background:#000}
+  .meta{padding:14px 18px 18px}
+  .tag{display:inline-block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+       color:#f0a06a;border:1px solid #5a3a26;background:#251a13;
+       padding:3px 8px;border-radius:999px;margin-bottom:9px}
+  h2{font-size:16.5px;margin:0 0 7px;font-weight:650}
+  p{margin:0;color:var(--dim);font-size:13.5px;line-height:1.62}
+  .note{max-width:1000px;margin-top:32px;padding:16px 18px;border-left:3px solid var(--hot);
+        background:#191512;color:var(--dim);font-size:13px;line-height:1.7;border-radius:0 8px 8px 0}
+  h2.section{margin:44px 0 4px;font-size:20px;letter-spacing:.2px}
+  b{color:var(--ink);font-weight:600}
+</style>
+</head>
+<body data-page-node-id="gKUlaAgzg5Sza6MCpcCrmq">
+  <h1 data-page-node-id="5hmQ8fWVPcScmTwLU9QiAM">Indoor Store Puzzles — In-Game Motion Clips</h1>
+  <div class="sub" data-page-node-id="js1e8FEristyHhPnWKOopG">
+    Captured frame-by-frame from the running game in Unity play mode: real <b data-page-node-id="68DqP1dpFi9JiE3RgkR25o">CharacterController</b> collision,
+    real store geometry, real puzzle props. No mock-up, no hand animation.
+  </div>
+
+  <div class="grid" data-page-node-id="cy5y3TZema85SnqdFfoYLm">
+    <div class="card" data-page-node-id="6fAQL5sYaugNZkcpzYcE8L">
+      <img src="out/pz1_staircase.gif" alt="Crate staircase" data-page-node-id="uEcL3BcnHVUjPVYbRxqHSI">
+      <div class="meta" data-page-node-id="gar1othyYe12zq6ra6hr3n">
+        <span class="tag" data-page-node-id="1PECGju1R2oD2EO7BEI0AJ">Puzzle 01 · Crate Staircase</span>
+        <h2 data-page-node-id="YsLG47t2HEDKTm3hRwhuet">Climb the stacked crates</h2>
+        <p data-page-node-id="STNdbKVBO7rdcKs52JUZVK">The shelf gap is too high to reach in one step. Each crate is 0.18 m tall — just under the rat's
+           0.20 m step offset — so the way up is a staircase the rat literally walks, one box at a time.</p>
+      </div>
+    </div>
+
+    <div class="card" data-page-node-id="Hu17expuDqNCpkwp40idgh">
+      <img src="out/pz2_spray.gif" alt="Pesticide spray" data-page-node-id="uJKtKJRAJV0P0bIuavLx1N">
+      <div class="meta" data-page-node-id="S4H4zg74ZJYLEFpOm3qXAx">
+        <span class="tag" data-page-node-id="RAIEjIU0UtH6zBvoW164TN">Puzzle 02 · Pesticide Spray</span>
+        <h2 data-page-node-id="epqaHSFuB7Lo0McEEsVAkq">Keep behind the crates</h2>
+        <p data-page-node-id="wVCzdn79TpCdrOobWfeTGD">A sprayer sweeps the aisle on a timer, with a red warning light before it fires. The crates are the
+           only cover — crossing means reading the rhythm and moving on the gaps, not running the straight line.</p>
+      </div>
+    </div>
+
+    <div class="card" data-page-node-id="EzLoovMVCbTZQcjOXMrcFj">
+      <img src="out/pz3_cans.gif" alt="Can-strewn floor" data-page-node-id="zBPVCqFtVBsqydU6f410CO">
+      <div class="meta" data-page-node-id="rcVw0b8rynQaZVhrUJxQ3N">
+        <span class="tag" data-page-node-id="GM2zXwG7qKJBdQZlrCE040">Puzzle 03 · Can-Strewn Floor</span>
+        <h2 data-page-node-id="SgogCV7mDlmjycvOvVwsTC">Step lightly</h2>
+        <p data-page-node-id="L9f0EceKkHGNCVMGhFpEiJ">Every can knocked over is noise, and noise brings a guard cat to the shop door for ten seconds.
+           The floor is a stealth path: the cheese is easy, the quiet route is the puzzle.</p>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="section" data-page-node-id="mchSecHead1">Four mechanisms, same camera rules</h2>
+  <div class="sub" data-page-node-id="mchSecSub1">
+    Recorded the same way — play mode, fixed 20 fps capture, no hand animation. The camera rides the path the rat has
+    already walked, so it never pushes through shelving or a counter.
+  </div>
+
+  <div class="grid" data-page-node-id="mchGrid1">
+    <div class="card" data-page-node-id="mchCard1">
+      <img src="out/mech1_shelf.gif" alt="Shelf maze" data-page-node-id="mchImg1">
+      <div class="meta" data-page-node-id="mchMeta1">
+        <span class="tag" data-page-node-id="mchTag1">Mechanism · Shelf Maze</span>
+        <h2 data-page-node-id="mchH2_1">Where the aisle runs out</h2>
+        <p data-page-node-id="mchP1">In the supermarket a 0.9 m shelf seals one side of an aisle, so the 0.65 m corridor the
+           rat enters is a dead end. The camera sits above the shelf tops: the whole detour — out, along, and back in
+           at the far end — stays on screen in one take.</p>
+      </div>
+    </div>
+
+    <div class="card" data-page-node-id="mchCard2">
+      <img src="out/mech2_lightsout.gif" alt="Lights out butcher" data-page-node-id="mchImg2">
+      <div class="meta" data-page-node-id="mchMeta2">
+        <span class="tag" data-page-node-id="mchTag2">Mechanism · Lights Out</span>
+        <h2 data-page-node-id="mchH2_2">The only light is smell</h2>
+        <p data-page-node-id="mchP2">The butcher cuts its lights; only the display cases stay lit. Pressing R draws a single
+           line from the rat's feet to the nearest cheese — the floor is black, the line is the level. Nothing else about
+           the room is legible, which is exactly the point.</p>
+      </div>
+    </div>
+
+    <div class="card" data-page-node-id="mchCard3">
+      <img src="out/mech3_levers.gif" alt="Two-lever cage" data-page-node-id="mchImg3">
+      <div class="meta" data-page-node-id="mchMeta3">
+        <span class="tag" data-page-node-id="mchTag3">Mechanism · Two-Lever Cage</span>
+        <h2 data-page-node-id="mchH2_3">Two levers, six seconds</h2>
+        <p data-page-node-id="mchP3">Lever A starts a 6 s window; lever B is 6.35 m away on the same wall. Both have to be
+           down inside that window or the gate stays shut. Shot in three fixed beats — A, then the sprint to B, then the
+           gate lifting with the cage still in frame — because no single camera sees both levers.</p>
+      </div>
+    </div>
+
+    <div class="card" data-page-node-id="mchCard4">
+      <img src="out/mech4_catring.gif" alt="Cat radar ring" data-page-node-id="mchImg4">
+      <div class="meta" data-page-node-id="mchMeta4">
+        <span class="tag" data-page-node-id="mchTag4">Mechanism · Cat Radar Ring</span>
+        <h2 data-page-node-id="mchH2_4">Every footstep rings out</h2>
+        <p data-page-node-id="mchP4">Each footstep is drawn on the cat's screen as a ring at the rat's real position:
+           1.1 s to fade, up to 2.6 m across, sized by how loud the step was. Sprinting makes the ring bigger — speed
+           buys distance and pays for it in information.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="note" data-page-node-id="4Pa9iC39PjSjj84IsonmuA">
+    Files in <b data-page-node-id="vWbYM6qvnBpG5Wi64bcrAz">reflection/ppt-gifs/out/</b> — puzzle clips
+    <b data-page-node-id="wmFJMvad2cEYgcH93XsfjD">pz1_staircase.gif</b>, <b data-page-node-id="fGA0zBXT3X3QhFYC8Xn9js">pz2_spray.gif</b>,
+    <b data-page-node-id="hRM7R6cuzD4DqKGf0jmMaT">pz3_cans.gif</b>; mechanism clips
+    <b data-page-node-id="mc1f">mech1_shelf.gif</b>, <b data-page-node-id="mc2f">mech2_lightsout.gif</b>,
+    <b data-page-node-id="mc3f">mech3_levers.gif</b>, <b data-page-node-id="mc4f">mech4_catring.gif</b>.
+    All are 560×315, 12 fps, loop forever, and drop straight into a slide. Recorded in play mode from the real build —
+    no diagrams, no mock-ups.
+  </div>
+</body>
+</html>

@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en" data-page-node-id="TBPTKQiMWRmbBd9wSm0qdx">
+<head data-page-node-id="zMUKZD3t2DasE00bZG3r68">
+<meta charset="utf-8" data-page-node-id="XI1umxbZ3I0EJrAvGcc4e3">
+<meta name="viewport" content="width=device-width, initial-scale=1" data-page-node-id="QH3EHXvdxHO9xeufOWHrmw">
+<title>Stray Rat — AI Collaboration Map</title>
+<style>
+  :root{
+    --paper:#f7f3ec;
+    --sheet:#fffdf9;
+    --ink:#241f1c;
+    --muted:#6b625c;
+    --line:#d9cfc2;
+    --amber:#c8702a;
+    --cheese:#e0ac3a;
+    --rat:#8a5a3b;
+    --cat:#46586a;
+    --red:#a8433a;
+    --green:#3d6b52;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    font-size:14px;
+    line-height:1.45;
+    -webkit-font-smoothing:antialiased;
+  }
+  .sheet{
+    max-width:1280px;
+    margin:0 auto;
+    padding:44px 40px 56px;
+    background:var(--sheet);
+    border-left:1px solid var(--line);
+    border-right:1px solid var(--line);
+  }
+
+  /* ---------- header ---------- */
+  .eyebrow{
+    font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:10px;
+  }
+  h1{
+    font-family:Georgia,"Times New Roman",serif;
+    font-size:52px;line-height:1;margin:0 0 10px;
+    letter-spacing:-.01em;
+  }
+  h1 .dot{color:var(--amber)}
+  .premise{
+    font-size:16px;color:#3c352f;max-width:760px;margin:0 0 18px;
+  }
+  .byline{
+    font-size:12px;color:var(--muted);
+    padding-top:12px;border-top:1px solid var(--line);
+    display:flex;gap:14px;flex-wrap:wrap
+  }
+  .byline b{color:var(--ink);font-weight:600}
+
+  /* ---------- legend ---------- */
+  .legend{
+    display:flex;gap:22px;flex-wrap:wrap;align-items:center;
+    margin:22px 0 30px;padding:11px 14px;
+    background:#f2ece2;border:1px solid var(--line);
+    font-size:11.5px;color:var(--muted);
+  }
+  .legend .k{display:inline-flex;align-items:center;gap:7px}
+  .swatch{width:12px;height:12px;border:1.5px solid var(--ink);flex:none}
+  .swatch.ask{background:#fff;border-style:dashed}
+  .swatch.out{background:#efe7da}
+  .swatch.keep{background:#dfeadf;border-color:var(--green)}
+  .swatch.change{background:#f6e6cf;border-color:var(--amber)}
+  .swatch.cut{background:#f4deda;border-color:var(--red)}
+  .legend strong{color:var(--ink);font-weight:600}
+
+  /* ---------- map ---------- */
+  .map{position:relative;margin-bottom:8px}
+  .stops{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(5,1fr);
+    gap:16px;
+    align-items:start;
+    list-style:none;
+    margin:0;
+    padding:0;
+  }
+  .stops::before{
+    content:"";
+    position:absolute;left:10%;right:10%;top:15px;height:2px;
+    background:repeating-linear-gradient(90deg,var(--line) 0 8px,transparent 8px 12px);
+    z-index:0;
+  }
+  .stop{position:relative;z-index:1}
+
+  .marker{
+    width:30px;height:30px;border-radius:50%;
+    background:var(--sheet);border:2px solid var(--ink);
+    display:flex;align-items:center;justify-content:center;
+    font-size:12px;font-weight:700;margin-bottom:9px;
+  }
+  .stop.is-cut .marker{border-color:var(--red);color:var(--red)}
+  .date{
+    font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:3px;
+  }
+  .stop h2{
+    font-family:Georgia,serif;font-size:17px;line-height:1.2;margin:0 0 10px;
+    font-weight:600;letter-spacing:-.01em;
+  }
+  .card{
+    background:#fff;
+    border:1px solid var(--line);
+    padding:11px 12px 12px;
+    display:flex;flex-direction:column;gap:9px;
+  }
+  .row .lab{
+    display:block;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:2px;
+  }
+  .row p{margin:0;font-size:12.5px;line-height:1.42}
+  .row.ask p{font-style:italic;color:#3c352f}
+  .row.out p{color:#3c352f}
+  .row.mine p{font-weight:500}
+
+  .pills{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+  .pill{
+    font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;
+    font-weight:700;padding:3px 6px;border:1px solid;
+  }
+  .pill.keep{color:var(--green);border-color:var(--green);background:#e6efe6}
+  .pill.change{color:#8a4d12;border-color:var(--amber);background:#faebd5}
+  .pill.cut{color:var(--red);border-color:var(--red);background:#f7e2de}
+
+  .rej{
+    margin-top:10px;border-top:1px dashed var(--red);
+    padding-top:9px;
+  }
+  .rej .lab{
+    font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--red);font-weight:700;margin-bottom:6px;
+  }
+  .rej ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+  .rej li{
+    font-size:11.5px;line-height:1.38;color:#4a3d38;
+    padding-left:14px;position:relative;
+    border-left:2px solid #f0d6d1;
+  }
+  .rej li::before{
+    content:"✕";position:absolute;left:2px;top:0;
+    font-size:10px;color:var(--red);font-weight:700;
+  }
+  .rej li b{font-weight:600;color:var(--ink)}
+
+  .cutband{
+    margin-top:10px;padding:9px 10px;
+    border:1px solid var(--red);border-left-width:4px;
+    background:#f7e6e2;font-size:11.5px;line-height:1.4;color:#4a2f2a;
+  }
+  .cutband b{display:block;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--red);margin-bottom:3px}
+
+  /* ---------- explain ---------- */
+  .explain{
+    margin-top:40px;border-top:2px solid var(--ink);padding-top:22px;
+    display:grid;grid-template-columns:1.15fr 1fr;gap:34px;align-items:start;
+  }
+  .explain h2{
+    font-family:Georgia,serif;font-size:24px;margin:0 0 4px;letter-spacing:-.01em;
+  }
+  .kicker{
+    font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:14px;
+  }
+  .explain p{margin:0 0 11px;font-size:13px;line-height:1.55;color:#332d29}
+  .explain code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:11.5px;background:#f0e9dd;padding:1px 4px;border:1px solid #e2d8c9;
+  }
+  .diagram{background:#fff;border:1px solid var(--line);padding:16px}
+  .diagram .t{
+    font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:12px;
+  }
+  .strip{display:flex;height:34px;border:1px solid var(--line);margin-bottom:7px}
+  .seg{display:flex;align-items:center;justify-content:center;font-size:10px;letter-spacing:.04em;color:#fff;text-align:center;line-height:1.15}
+  .seg.pose{flex:.62;background:#8a5a3b}
+  .seg.walk{flex:1;background:#c8702a}
+  .seg.sprint{flex:1;background:#a8433a}
+  .axis{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-bottom:16px}
+  .formula{
+    font-family:ui-monospace,Menlo,monospace;font-size:11.5px;
+    background:#f5eee3;border:1px dashed var(--line);
+    padding:9px 10px;margin-bottom:12px;color:#332d29;
+  }
+  .diagram .small{font-size:11px;color:var(--muted);line-height:1.45;margin:0}
+
+  /* ---------- note ---------- */
+  .note{
+    margin-top:34px;padding:16px 18px;
+    background:#f2ece2;border:1px solid var(--line);
+    display:grid;grid-template-columns:150px 1fr;gap:18px;
+    font-size:12px;color:#463d37;line-height:1.55;
+  }
+  .note .h{
+    font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--muted);font-weight:700;
+  }
+  footer{
+    margin-top:22px;font-size:10.5px;color:var(--muted);
+    display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;
+    border-top:1px solid var(--line);padding-top:12px;
+  }
+
+  @media (max-width:1000px){
+    .sheet{padding:28px 22px}
+    .stops{grid-template-columns:repeat(2,1fr)}
+    .stops::before{display:none}
+    .explain{grid-template-columns:1fr}
+    .note{grid-template-columns:1fr;gap:8px}
+    h1{font-size:38px}
+  }
+  @media print{
+    body{background:#fff}
+    .sheet{border:0;padding:16mm}
+    .map{page-break-inside:avoid}
+  }
+</style>
+</head>
+<body data-page-node-id="F2pdzatcRMGFxg5MbAEKHM">
+<main class="sheet" data-page-node-id="hytMHh0cGo6bb3Fj05UsBK">
+
+  <header data-page-node-id="pUdfQ4upaV9VbWrJiMdz2D">
+    <div class="eyebrow" data-page-node-id="OFf68CzEfSSTFKuH15QrLW">INTM-SHU 247 · CGDD · AI Collaboration Map</div>
+    <h1 data-page-node-id="TlpQRgRe4ztLSGJN45sxEy">Stray Rat<span class="dot" data-page-node-id="m7UQ6AOS2hZrV80KL7xG2g">.</span></h1>
+    <p class="premise" data-page-node-id="rQoWJB9ag0o5AYz9TAXKJ6">Two rats steal cheese and carry it down a manhole; one cat tries to stop them. Five places where I asked an AI agent for something, judged what came back, and kept, changed, or cut it.</p>
+    <div class="byline" data-page-node-id="LYvOEfXQgVH4KYTuqfddGf">
+      <span data-page-node-id="vhDeTxXNfxpwLVJGmEaPdK">Xingchen Zhang</span>
+      <span data-page-node-id="tHwyE6IrCJuaIyu6LhD7wy">with <b data-page-node-id="CIAtwkIUREf9LjS17stOUo">Maile</b></span>
+      <span data-page-node-id="IhhTrTkOFrRzrcac8jDJjc">Dec 2026</span>
+      <span data-page-node-id="2CEPCkhjzCsOkxqGD2E6JJ">Tuanjie 2022.3.62t17 · networked WebGL</span>
+    </div>
+  </header>
+
+  <div class="legend" data-page-node-id="YD7GfNFRZBH5Cro6zx470B">
+    <span class="k" data-page-node-id="nUv2FcJmK2xAypdMCTDAOi"><span class="swatch ask" data-page-node-id="8h59nejcaG6OqGDQOO1lYC"></span>what I asked for</span>
+    <span class="k" data-page-node-id="fIbAqCTTMjxwvvDpfuLjuQ"><span class="swatch out" data-page-node-id="YrCZ8rNiUJ5fAG58btzlsq"></span>what the AI produced</span>
+    <span class="k" data-page-node-id="6XHkpRR2sYyjR0UZkCrOxJ"><span class="swatch keep" data-page-node-id="Wch6HiNtLkG71WlbUw0NEq"></span><strong data-page-node-id="ooI6Lp6GQauIsYVYvuFqYU">KEEP</strong></span>
+    <span class="k" data-page-node-id="2ESDiMA56shNHuSxEs3Ms7"><span class="swatch change" data-page-node-id="rmjLhqliwaGnEwq0zV5Fwj"></span><strong data-page-node-id="EEhmGSgFxTZaGLy0scDnNY">CHANGE</strong></span>
+    <span class="k" data-page-node-id="BIyNFxwr6278RrRaycE12k"><span class="swatch cut" data-page-node-id="J0Q7vwJ16hqrVxCsBxuFcA"></span><strong data-page-node-id="cZR4P4lsKhfk0dKzGZb946">CUT / REJECTED</strong></span>
+    <span style="margin-left:auto;font-style:italic" data-page-node-id="fMLxkYFoSCaZha2tcLFckn">one stop = one decision, left to right in the order it happened</span>
+  </div>
+
+  <section class="map" aria-label="Timeline of five collaboration episodes" data-page-node-id="4NhfLyW3nrB9QaIiK6N9Fa">
+    <ol class="stops" data-page-node-id="9bpLF3wIXZzkwKBZubT48S">
+
+      <!-- 1 -->
+      <li class="stop" data-page-node-id="Jpv2lBDWZcwCBqcDSAC7Ir">
+        <div class="marker" data-page-node-id="0f2FQvMMhZnYnkD6ugGAlc">1</div>
+        <div class="date" data-page-node-id="HArzkoZwakUyoouKYDC6Dl">Nov 9 – Dec 2</div>
+        <h2 data-page-node-id="d6oaRgbQrJIrMz49Vph9Ha">One link,<br data-page-node-id="xHus22gVQUNyXAg2Xo7lAb">three players</h2>
+        <div class="card" data-page-node-id="9sjZAKHkWz7PPiS14irlXZ">
+          <div class="row ask" data-page-node-id="5iekyPaRACMuoq4S4h7jva"><span class="lab" data-page-node-id="agGZhfyGiDRGc0eK7rJ1BH">Asked</span><p data-page-node-id="2gLQtjNIVBr0Kumq7ImBuT">“One URL. Three people click it, they are in the same round.”</p></div>
+          <div class="row out" data-page-node-id="pGHFFx8xnlFrw645pKaJUc"><span class="lab" data-page-node-id="WAQOIykfWk5N4QHAF9caXp">AI produced</span><p data-page-node-id="4AhOizSjeDmSgiEliXBqcU">WebGL build pipeline, a small Node server that serves the build and relays the game’s WebSocket traffic on <code data-page-node-id="e8qCXBYNvGyDWv2gkt7jEc">/ws</code>, and a browser transport so players talk through that relay.</p></div>
+          <div class="row mine" data-page-node-id="3fistDMGN46z2N25DEcsqH"><span class="lab" data-page-node-id="EpVftG2gWt8mGTIm1TDTQF">My move</span><p data-page-node-id="t79zKut9cGC3DW9iDiBz2v">Worked on my machine. Then it handed me <code data-page-node-id="hN6dbMneefwzC2mmELohLI">localhost:8081</code> to send my teammate — her browser looked for a server on her own laptop.</p></div>
+          <div class="pills" data-page-node-id="YfAxzyXCl15qkGjGtDYvQK"><span class="pill keep" data-page-node-id="bTj1DkJG3goDRUX06Xr3tV">Keep relay</span><span class="pill change" data-page-node-id="iAPFkZUyOtyjxZuPwAbHsZ">Change delivery</span><span class="pill cut" data-page-node-id="P57zcof3rKR7tmR82FlehJ">Reject localhost</span></div>
+        </div>
+        <div class="rej" data-page-node-id="7YsvU8bo0DiNC4sywp2Uxi">
+          <div class="lab" data-page-node-id="FbqxZVOEElCPdu6wQTi197">Rejected &amp; replaced</div>
+          <ul data-page-node-id="L4SmJZ8juEpATO7PkxHCqK">
+            <li data-page-node-id="4zn8aENnnovGBeXrbxpSmB"><b data-page-node-id="gFbirh5E8DIMIVdwc9UH7p">“Send them localhost”</b> — means <i data-page-node-id="yaMtlglgW4vkVFy0BVumgM">your own</i> computer. Replaced with the machine’s real address, then a tunnel.</li>
+            <li data-page-node-id="85dlyIdrrnm6U6y0HR0tdd"><b data-page-node-id="HgcFdA8EWYxW5IV29Dj79d">“A tunnel is a link”</b> — it expired in days and returned Cloudflare 1016. Permanent host still open.</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 2 -->
+      <li class="stop" data-page-node-id="5SrDQlTIP7PAoaEIjkFB7Y">
+        <div class="marker" data-page-node-id="AyWqmlQU1CWNjGyyXsdaA0">2</div>
+        <div class="date" data-page-node-id="Iqb8WrnuxTHXsnggDhsfLu">Nov 16</div>
+        <h2 data-page-node-id="CJizJwBhd5iAfacdOphERO">Capsules<br data-page-node-id="qVF0NZA483hF8EycfmdzFK">into rats</h2>
+        <div class="card" data-page-node-id="6EJBYxy6felNWhD8NXgMVN">
+          <div class="row ask" data-page-node-id="NTAI2TeKdaCdX2buspwONX"><span class="lab" data-page-node-id="aghpBgjP23iam0WHQWSt7B">Asked</span><p data-page-node-id="xEHIbrE78SI1vaOGasQuKP">Replace the capsule bodies with four-legged animated rats — and a cat — that also work on the web build.</p></div>
+          <div class="row out" data-page-node-id="bk4iK3ZNdubp0FBkJ9cnGf"><span class="lab" data-page-node-id="HWtmGNEr500DI2dsTqI4MY">AI produced</span><p data-page-node-id="FV37N39oKqUPVsLQGzMHNo">Unpacked the FBX from a zip Unity refuses, set it to Legacy animation with one looping clip, built the material from the package textures, swapped the prefab capsule for the skinned mesh, wrote <code data-page-node-id="TBZHzFAWNaRGGvoFCeGmrb">SRRatAnim</code>.</p></div>
+          <div class="row mine" data-page-node-id="AW4BV72GtdgpFg14GbXPXD"><span class="lab" data-page-node-id="htV1TABDQe6BoDBqxujdxg">My move</span><p data-page-node-id="fZaMVTXgX4jow4T6PAH6Ut">Played it: the rat slid. The run cycle kept one cadence whether it walked at 2.6 m/s or sprinted at 6.05 m/s.</p></div>
+          <div class="pills" data-page-node-id="D94caUIR8wF0rqwsET8fVX"><span class="pill keep" data-page-node-id="7lgtFkWZBucStlVZEwshlD">Keep model</span><span class="pill change" data-page-node-id="AIqDncD5VTJPnPqQrxUpbG">Change animation</span></div>
+        </div>
+        <div class="rej" style="border-top-color:var(--amber)" data-page-node-id="GIEKSHwBpDIxLPfECFCmvB">
+          <div class="lab" style="color:var(--amber)" data-page-node-id="JKZaqp8WPBIvQx8CeQcCMX">Changed, not thrown out</div>
+          <ul data-page-node-id="5BuHZmfRd0gLMWfQkPMpom">
+            <li style="border-left-color:#f0dcbd" data-page-node-id="9mKD9LesaYJaTEiYUHrjVX"><b data-page-node-id="CLcAOpHH4DuGDxJCMcKrt2">Fixed-rate clip</b> → playback rate follows real speed, capped at 2.6×; legs blend to the standing pose instead of freezing mid-stride.</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 3 -->
+      <li class="stop" data-page-node-id="EmUHLHhwar6TA0J7CUEGO7">
+        <div class="marker" data-page-node-id="l6gopHeT2gtB2AUpGNjd2m">3</div>
+        <div class="date" data-page-node-id="CLmGfZw6O7wkdLCXg4OPoL">Nov 22</div>
+        <h2 data-page-node-id="cAiNwa8PPDmDe6OOkTT4b2">The shops</h2>
+        <div class="card" data-page-node-id="o7vl8T8749GtAcRJ51hKB7">
+          <div class="row ask" data-page-node-id="pT13VhqWya0Z5KVATHhNgX"><span class="lab" data-page-node-id="gwbnjCXCEF242zCsgtpEnq">Asked</span><p data-page-node-id="4XBPWEvF0jrI9icBdg5mR6">Shop doors looked enterable and were not. Three shops per level, rats only — then a puzzle behind each counter.</p></div>
+          <div class="row out" data-page-node-id="IhlDWb0dM3Mdxjn3eBXvs0"><span class="lab" data-page-node-id="KmKaAoyihbjqU4q1lQXd3q">AI produced</span><p data-page-node-id="IQDPO7PyPkXToKP1x1wRUT">Cause: a 60 cm plinth under every door plus one solid box collider per house. Then hollow shop shells, a real door leaf, a “cat bar”, three door modes, five puzzle types.</p></div>
+          <div class="row mine" data-page-node-id="iyvKR6fGCDFNMwf0L86pWV"><span class="lab" data-page-node-id="zh2pwvAaMwMwyFOZAlvLfB">My move</span><p data-page-node-id="Ca7Qms19tT0aO0KkoUuCGs">Kept the cat bar (physical size <i data-page-node-id="1710GtxwA30TdnEBHbda1P">and</i> a logical block, so bots obey it too). Rejected three pieces of the design.</p></div>
+          <div class="pills" data-page-node-id="Oz6NmtwsxuqFovA0X6IJRE"><span class="pill keep" data-page-node-id="BV40kru1CkPsAuHTQZuxo0">Keep cat bar</span><span class="pill change" data-page-node-id="vdhwI7QowoICXAw3ozBTyt">Change maze</span><span class="pill change" data-page-node-id="tcE4UZEvf0cFlB9QRHDtxW">Change clatter</span><span class="pill cut" data-page-node-id="oMIyEGay7iXvcargJiAE7M">Cut door scent</span></div>
+        </div>
+        <div class="rej" data-page-node-id="ixaa3ySrjrRuJGLmkS5hyW">
+          <div class="lab" data-page-node-id="HywFzh0NNHYsUur65s9KSa">Rejected &amp; reworked</div>
+          <ul data-page-node-id="nkDeIMQbeGAbwvUe4yJ1LY">
+            <li data-page-node-id="iwtH8o0sA6ZhdGRzzKK78J"><b data-page-node-id="zbvbSljNdHMPVMptjDdLLh">Crawl-under gaps</b> — 0.38 m opening, 0.45 m needed; a shortcut you could see and not use. Maze rebuilt as an S route of solid shelves.</li>
+            <li data-page-node-id="URrQGn9mrIzdxwnF4Jo4uK"><b data-page-node-id="deT4gOPR8qnWYQb1tKlJWK">Door scent wisps</b> — made every shop readable from across the street. Cut; only the R sniff trail leads inside.</li>
+            <li data-page-node-id="jrdG0wfuvzCJLl9NERHMnc"><b data-page-node-id="lFXuaxcb0VsuLqwhSqVrlV">Clatter calls the nearest cat</b> — it walked into crates or never arrived. Now a cat spawns opposite and paces the shop door for 10 s.</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 4 -->
+      <li class="stop is-cut" data-page-node-id="XI55iPVwtBHvaV660i0YJ1">
+        <div class="marker" data-page-node-id="nO7acocwho26aBt6xVglir">4</div>
+        <div class="date" data-page-node-id="8HVVStJaPPTFwrJIwAa60t">Nov 30 – Dec 1</div>
+        <h2 data-page-node-id="NZbdZUDZ7Nn1B2LgEcOj3F">Cutting the<br data-page-node-id="65aaVKPKoVA2vjnbuEKdiE">pedestrians</h2>
+        <div class="card" data-page-node-id="0yIKTKRaX8x90hqQBMDvJ4">
+          <div class="row ask" data-page-node-id="vsdk90nhQ621JovN1mRytD"><span class="lab" data-page-node-id="0LSi6kByXQUTsTENXGBYyh">Asked</span><p data-page-node-id="lv2JjgE6v6vfC1i6rUVK4Z">Giant human feet on the sidewalk: a stomp stuns the rat and knocks the cheese out, people shoo cats away.</p></div>
+          <div class="row out" data-page-node-id="kVUq93Oer7C7I6UPUc3ivX"><span class="lab" data-page-node-id="oceptK5df71AJmaB9jPTwH">AI produced</span><p data-page-node-id="1zibO5kHiGLLbk9stMZxTq">A working feature: shoes drawn from rat height, footsteps from the server clock so screens agree without sending positions, a 0.4 s shadow before each step.</p></div>
+          <div class="row mine" data-page-node-id="TgZngaks86hsGPv4vUKHpL"><span class="lab" data-page-node-id="NdQWAIE1S6UXGP0vEQxiS2">My move</span><p data-page-node-id="LGIFAS29TJC7ZsieeZmiIu">Two rounds of play, then deleted it the next day — code, hooks, and all. The pigeons stayed.</p></div>
+          <div class="pills" data-page-node-id="KOlIXQe8u7MAXTBOg14GQp"><span class="pill cut" data-page-node-id="m5QH8Bw0hOc1mu7V9WGZEv">Cut the feature</span><span class="pill keep" data-page-node-id="4UaG8Zl65fuAROMAthrSYF">Keep pigeons</span></div>
+        </div>
+        <div class="cutband" data-page-node-id="y0HaFav4rvjiMG9rGUp6qs">
+          <b data-page-node-id="hP5aaPHYpHR0ouP9GQ6D3u">Why it went</b>
+          The shadow was not a warning at rat eye height; it duplicated the job the pigeons already did; funny once, an obstacle by the fifth time. Not broken — unnecessary.
+        </div>
+      </li>
+
+      <!-- 5 -->
+      <li class="stop" data-page-node-id="QNQ66Op3zcQLbf4vpRG0Vg">
+        <div class="marker" data-page-node-id="dYXsOEy7eNUngCd1ZPIge2">5</div>
+        <div class="date" data-page-node-id="r9LoS32uaZHHZJAt5AlhXd">Dec 1 – Dec 6</div>
+        <h2 data-page-node-id="pA2FAEBasDFFOFdCzCtFJF">Two smaller<br data-page-node-id="4ktWsfSPhCBjgYbL5ar0dE">judgments</h2>
+        <div class="card" data-page-node-id="Nt5dJGCxfwYS0u8AodQc2I">
+          <div class="row ask" data-page-node-id="F1bnlDi3z8IfCHMrYJBl56"><span class="lab" data-page-node-id="qDLR4tVLXdMJybHbnzO2yC">Asked</span><p data-page-node-id="CT42GFzrcY1KdmCBNwsAkg">Let players pick rat or cat before the round. Change the body font, leave the title alone.</p></div>
+          <div class="row out" data-page-node-id="BqkDeUq5x8eDfyRU021IBy"><span class="lab" data-page-node-id="aPhMpoW3u29sdhZQw4oISD">AI produced</span><p data-page-node-id="EOWb0M63y5BgTbHv4XGGAj">Client role request → server picker that fills empty slots → stamina reset on change. A font swap that installed cleanly and changed nothing.</p></div>
+          <div class="row mine" data-page-node-id="Iv1fQhALxW77fiaO7rzOt7"><span class="lab" data-page-node-id="GRHIaBR3K68TFG6U997BOx">My move</span><p data-page-node-id="o7UzytKTJaCcJbEXWKvC96">Added the lock: after READY you cannot switch sides. Traced the silent font: a hand-written <code data-page-node-id="T2tBY7gsjXaGSWN4BBEUj1">.meta</code> with a “/” in the GUID.</p></div>
+          <div class="pills" data-page-node-id="biWyGh4SZYkUOXu7kDjP0q"><span class="pill keep" data-page-node-id="6kDGmCyCRMEqBr5VivDUEi">Keep choice + lock</span><span class="pill keep" data-page-node-id="ROhrCCiWMG0seaHRcYybUT">Keep two faces</span><span class="pill change" data-page-node-id="eZGKa1jlVCwOXitgKPY9wu">Change font asset</span></div>
+        </div>
+        <div class="rej" style="border-top-color:var(--amber)" data-page-node-id="4yHBJS1pFPfo2RIP8Y4wF6">
+          <div class="lab" style="color:var(--amber)" data-page-node-id="p2cjSkecDdJUIROT6mldkj">Changed, not thrown out</div>
+          <ul data-page-node-id="W3eXc9tADXTwSv1Lo14b1Q">
+            <li style="border-left-color:#f0dcbd" data-page-node-id="MKPD298xEvovtKVCfQj4iw"><b data-page-node-id="QFt96d6jD7L5SqKdjJYNBs">Open role choice</b> → locked at READY, so a player cannot wait to see who takes the cat and then flip.</li>
+            <li style="border-left-color:#f0dcbd" data-page-node-id="gDiCSiAK4HRTOjOOa7gUCY"><b data-page-node-id="LYSwl7aHlo3PoHg8hlBLQP">Broken font asset</b> → deleted the meta, let the editor generate it; kept the display face / body face split.</li>
+          </ul>
+        </div>
+      </li>
+
+    </ol>
+  </section>
+
+  <section class="explain" data-page-node-id="RAaU0pMGZW2xANxwM73ohh">
+    <div data-page-node-id="scKnCzEpR3xKWdAjlgEcRx">
+      <div class="kicker" data-page-node-id="8i2iyRmfhddQxD90w7UwjM">The part I can explain to a classmate</div>
+      <h2 data-page-node-id="cWEIIa0lDdAoVY9WHcfiPz"><code style="font-size:19px;background:none;border:0;padding:0" data-page-node-id="9oOeUNenmkDvSMapXhoZsA">SRRatAnim</code></h2>
+      <p data-page-node-id="lEPyeikl16dZ7YiSZItnOh">The rat has one clip — a run cycle drawn at some fixed speed. Instead of asking for a walk clip, a sprint clip and an idle clip, the script measures horizontal speed every frame and divides it by the speed the cycle was authored for. That ratio becomes the playback speed: 2.6 m/s plays at 1×, a 6 m/s sprint plays near 2.4×, and the value is clamped at 2.6× so the legs never blur.</p>
+      <p data-page-node-id="hKzKqRBp0ZZBdGCHYfy0sE">The second half is the stop. Pausing the clip leaves the rat frozen mid-stride with one leg in the air, so below a small threshold the script stops sampling the clip and blends the bones back to their bind pose — the model’s standing shape — over about a third of a second.</p>
+      <p data-page-node-id="hxGIqEf5K9Aq3mCUx1Zvvs">Because the rate comes from real speed, the animation is also a <b data-page-node-id="BE3n1g5vGBLzbRkH51sf0S">truthful readout</b>: if I retune movement, the legs follow, and the cat watching me can trust what it sees. That is why I did not accept “just make the legs faster”.</p>
+    </div>
+    <div class="diagram" data-page-node-id="zGjwgFhusLSR7ZfLCrn0yB">
+      <div class="t" data-page-node-id="4LxXStaIU6EAstYNgKkbPl">Playback rate as a function of speed</div>
+      <div class="strip" data-page-node-id="YZe84KNXm3IAqIixPU3XvJ">
+        <div class="seg pose" data-page-node-id="rcPCj8NJDsJ8urh09LaQwH">bind pose<br data-page-node-id="I5HygAf2nCzK1GkOANT6qV">0 – ~0.2 m/s</div>
+        <div class="seg walk" data-page-node-id="Wj2Cis28UJaicEix36bTop">1× at 2.6 m/s</div>
+        <div class="seg sprint" data-page-node-id="0H5amHAwPqIuIMPCyoPxnA">→ 2.4× · clamp 2.6×</div>
+      </div>
+      <div class="axis" data-page-node-id="btuFjHra551yZFYOBbr5XE"><span data-page-node-id="P1IfRimNZrfYKE7Pe6pGb4">standing</span><span data-page-node-id="Q77VtWcveggsio48VGPLbr">walk / run</span><span data-page-node-id="A4gdEbJJJChzgGMizXc5uS">sprint</span></div>
+      <div class="formula" data-page-node-id="IeaQohiFnSxCbvx7L6sZoN">rate = clamp(speed / 2.6 , 0.4 … 2.6)</div>
+      <p class="small" data-page-node-id="2tqrnthNA4tJUXDwV6J9JF">One clip serves walk, sprint and stop. Numbers are the tunables in the project at the time of writing.</p>
+    </div>
+  </section>
+
+  <div class="note" data-page-node-id="4Uf606YrzhvMDIIhNAbgQc">
+    <div class="h" data-page-node-id="3LzZI7SC9ncMJrNlxgr7q4">How AI was used<br data-page-node-id="THHPBt4O97tffnHdzJTb67">on this map</div>
+    <div data-page-node-id="PCBkMrLVQr1EZcYxU3dxxO">
+      I used <b data-page-node-id="hlEXS3mb10mSD4BcYkcLHc">WorkBuddy</b> for both the reflection and this map. I gave it the project’s <code data-page-node-id="85MG2HBon6eimS6GEykjS5">DEVLOG.md</code> (41 logged interactions), the git history, and this session’s record, and asked it to surface the cases where a decision actually happened. It proposed the five stops and pulled the numbers; I rewrote the judgments and dropped two cases it offered that I could not defend in class. It then built this page from my case list — the prose here is a summary of my reflection, not a substitute for it.
+    </div>
+  </div>
+
+  <footer data-page-node-id="afnPlKwRCCFeDMxa88BHtD">
+    <span data-page-node-id="uEfg8dR70qu1SG0s0SpfMp">Stray Rat · Xingchen Zhang · INTM-SHU 247 CGDD · AI Collaboration Map</span>
+    <span data-page-node-id="lpHWLEU1lcMVoPTtotXeq6">Companion text: reflection-ai-collaboration.md</span>
+  </footer>
+
+</main>
+</body>
+</html>

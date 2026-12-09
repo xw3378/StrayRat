@@ -123,9 +123,8 @@ namespace StrayRat
                 RequestPourSpillServerRpc();
             }
 
-            // 鬼魂专属：把最近的奶酪位置报给还活着的那只老鼠（服务器负责找、负责转发）。
-            // 活着的老鼠按 Q 没有任何效果 —— 侦察是死掉才换来的能力。
-            if (_role.IsGhost && Input.GetKeyDown(KeyCode.Q) && IsSpawned) RequestMarkServerRpc();
+            // 鬼魂的侦察只剩「聊天 / 吱叫 / 嗅」三件事：报点（Q）已经拿掉了，
+            // 活着的老鼠只能靠鬼魂在 T 里打字告诉它奶酪在哪。
 
             ReportFootsteps();
             UpdateScent();
