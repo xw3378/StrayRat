@@ -64,8 +64,7 @@ GraphicsSettings:
   m_LogWhenShaderIsCompiled: 0
   m_NoExactGfxBuffer: 0
   m_DisableClearAlpha: 0
-  m_SRPDefaultSettings:
-    UnityEngine.Rendering.Universal.UniversalRenderPipeline: {fileID: 11400000, guid: a43597cf45f21e1469b9c2ee7e4622a5, type: 2}
+  m_SRPDefaultSettings: {}
   m_LightProbeOutsideHullStrategy: 0
   m_CameraRelativeLightCulling: 0
   m_CameraRelativeShadowCulling: 0
