@@ -108,7 +108,15 @@ namespace StrayRat
             public string Text;
             public float Born;
             public float Until;
+            public Color Tint;
         }
+
+        // 鬼魂聊天发给谁：RAT / CAT / BOTH。记住上一次的选择（这一局里一直有效）。
+        private static int _chatTarget = SRGame.ChatToRat;
+        private static readonly string[] ChatTargetNames = { "RAT", "CAT", "BOTH" };
+
+        private static Color ChatTargetColor(int target) =>
+            target == SRGame.ChatToCat ? Danger : target == SRGame.ChatToBoth ? Accent : GhostTint;
 
         private static readonly List<ChatLine> Chats = new List<ChatLine>();
 
@@ -312,17 +320,20 @@ namespace StrayRat
             Toast("A RAT IS BACK", AlertKind.Good);
         }
 
-        public void PushChat(string senderLabel, string text)
+        public void PushChat(string senderLabel, string text, int target = SRGame.ChatToRat)
         {
-            // 鬼魂的话只给活着的老鼠听：服务器只发给老鼠，这里再挡一道。
+            // 谁收得到由服务器决定（鬼魂自己选 RAT / CAT / BOTH），这里只负责显示：
+            // 发消息的鬼魂自己看到「YOU TO CAT: …」（颜色跟收件人走，知道自己发给了谁）；
+            // 其他人一律只看到「GHOST: …」、淡蓝色 —— 收到的人看不出这条还发给了谁，所以骗猫和真话看起来一样。
             SRRole me = LocalRole();
-            if (me != null && me.IsCat) return;
+            bool mine = me != null && string.Equals(me.RoleLabel, senderLabel, System.StringComparison.OrdinalIgnoreCase);
 
             Chats.Add(new ChatLine
             {
-                Text = senderLabel + ": " + text,
+                Text = mine ? "YOU TO " + SRGame.ChatTargetLabel(target) + ":  " + text : "GHOST:  " + text,
                 Born = Time.time,
                 Until = Time.time + 10f,
+                Tint = mine ? ChatTargetColor(target) : GhostTint,
             });
 
             if (Chats.Count > 6) Chats.RemoveAt(0);
@@ -789,7 +800,8 @@ namespace StrayRat
 
         private static readonly string[,] GhostControls =
         {
-            { "T", "TEXT THE LIVING RAT  ·  ONLY THEY SEE IT" },
+            { "T", "TEXT THE RAT, THE CAT OR BOTH  ·  TAB PICKS WHO" },
+            { "HOLD RIGHT MOUSE", "LOOK IN ANY DIRECTION, UP AND DOWN TOO" },
             { "LEFT CLICK", "SQUEAK  ·  THE CAT SEES IT TOO, USE IT TO LURE THE CAT AWAY" },
             { "R", "SNIFF FOR CHEESE" },
             { "E", "PULL LEVERS" },
@@ -1207,6 +1219,12 @@ namespace StrayRat
                     e.Use();
                     return;
                 }
+                // Tab 切换收件人（在 Update 里切），这里只把它吃掉：不然输入框会丢焦点、或者多一个制表符。
+                if (e.keyCode == KeyCode.Tab || e.character == '\t')
+                {
+                    e.Use();
+                    return;
+                }
                 // 打开输入框的那一下 T 不要变成输入框里的第一个字。
                 if (Time.frameCount == _chatOpenedFrame && (e.character == 't' || e.character == 'T' || e.keyCode == KeyCode.T))
                 {
@@ -1218,8 +1236,9 @@ namespace StrayRat
 
             GUI.color = new Color(0f, 0f, 0f, 0.72f);
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = new Color(GhostTint.r, GhostTint.g, GhostTint.b, 0.55f);
-            GUI.DrawTexture(new Rect(rect.x, rect.yMax - 2f, rect.width, 2f), Texture2D.whiteTexture);
+            Color tc = ChatTargetColor(_chatTarget);
+            GUI.color = new Color(tc.r, tc.g, tc.b, 0.85f);
+            GUI.DrawTexture(new Rect(rect.x, rect.yMax - 3f * k, rect.width, 3f * k), Texture2D.whiteTexture);
             GUI.color = Color.white;
 
             var fieldStyle = new GUIStyle(Style(Mathf.RoundToInt(31f * k), Ink, TextAnchor.MiddleLeft))
@@ -1236,8 +1255,45 @@ namespace StrayRat
                 _focusChat = false;
             }
 
-            Text(rect.x, rect.y - 32f * k, "TELL THE LIVING RAT WHAT YOU SEE  ·  ENTER TO SEND  ·  ESC TO CLOSE",
-                Mathf.RoundToInt(21f * k), InkDim, TextAnchor.UpperLeft);
+            // 空着的时候写一句灰字：这条会发给谁。
+            if (string.IsNullOrEmpty(_chatText))
+            {
+                string ph = _chatTarget == SRGame.ChatToCat ? "MESSAGE THE CAT..." :
+                            _chatTarget == SRGame.ChatToBoth ? "MESSAGE THE RAT AND THE CAT..." : "MESSAGE THE LIVING RAT...";
+                Text(rect.x + 18f * k, rect.y + (rect.height - 31f * k) * 0.5f - 2f * k, ph, Mathf.RoundToInt(31f * k),
+                    new Color(InkDim.r, InkDim.g, InkDim.b, 0.55f), TextAnchor.UpperLeft);
+            }
+
+            // 输入框上面一排：SEND TO  [RAT] [CAT] [BOTH]，右边是按键说明。点一下或按 Tab 切换。
+            int chipSize = Mathf.RoundToInt(21f * k);
+            float rowY = rect.y - 44f * k, chipH = 34f * k;
+            Text(rect.x, rowY + (chipH - 24f * k) * 0.5f, "SEND TO", chipSize, InkDim, TextAnchor.UpperLeft);
+            float cx = rect.x + Style(chipSize, InkDim, TextAnchor.UpperLeft).CalcSize(new GUIContent("SEND TO")).x + 14f * k;
+            for (int i = 0; i < ChatTargetNames.Length; i++)
+            {
+                string label = ChatTargetNames[i];
+                float cw = Style(chipSize, Ink, TextAnchor.MiddleCenter).CalcSize(new GUIContent(label)).x + 28f * k;
+                var chip = new Rect(cx, rowY, cw, chipH);
+                bool on = i == _chatTarget;
+                Color c = ChatTargetColor(i);
+
+                GUI.color = on ? new Color(c.r * 0.55f, c.g * 0.55f, c.b * 0.55f, 0.92f) : new Color(0f, 0f, 0f, 0.6f);
+                GUI.DrawTexture(chip, Texture2D.whiteTexture);
+                GUI.color = new Color(c.r, c.g, c.b, on ? 1f : 0.45f);
+                GUI.DrawTexture(new Rect(chip.x, chip.yMax - 2f * k, chip.width, 2f * k), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.Label(chip, label, Style(chipSize, on ? Ink : new Color(c.r, c.g, c.b, 0.7f), TextAnchor.MiddleCenter));
+
+                if (GUI.Button(chip, GUIContent.none, GUIStyle.none))
+                {
+                    _chatTarget = i;
+                    _focusChat = true;       // 点完按钮，光标回到输入框
+                }
+                cx += cw + 8f * k;
+            }
+
+            Text(rect.xMax, rowY + (chipH - 21f * k) * 0.5f, "TAB SWITCH  ·  ENTER SEND  ·  ESC CLOSE",
+                Mathf.RoundToInt(19f * k), InkDim, TextAnchor.UpperRight);
         }
 
         private int _chatOpenedFrame = -1;
@@ -1275,6 +1331,12 @@ namespace StrayRat
             }
 
             if (Time.frameCount == _chatOpenedFrame) return;
+            if (Input.GetKeyDown(KeyCode.Tab))
+            {
+                bool back = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                _chatTarget = (_chatTarget + (back ? 2 : 1)) % 3;
+                _focusChat = true;
+            }
             if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) SubmitChat();
             else if (Input.GetKeyDown(KeyCode.Escape)) CloseChat();
         }
@@ -1288,7 +1350,7 @@ namespace StrayRat
 
             SRRole me = LocalRole();
             SRRat rat = me != null ? me.GetComponent<SRRat>() : null;
-            if (rat != null) rat.SendGhostMessage(text);
+            if (rat != null) rat.SendGhostMessage(text, _chatTarget);
         }
 
         private void CloseChat()
@@ -1311,24 +1373,39 @@ namespace StrayRat
             for (int i = Chats.Count - 1; i >= 0; i--)
             {
                 if (Time.time > Chats[i].Until) continue;
+                float born = Chats[i].Born;
 
                 // 街区的画面很亮，手写体又细，垫一条暗底才读得清；刚到的那条底色闪三下。
-                GUIStyle st = Style(size, GhostTint, TextAnchor.UpperLeft);
+                Color tint = Chats[i].Tint.a > 0f ? Chats[i].Tint : GhostTint;
+                GUIStyle st = Style(size, tint, TextAnchor.UpperLeft);
                 Vector2 sz = st.CalcSize(new GUIContent(Chats[i].Text));
 
                 float flash = FlashAlpha(Chats[i].Born, Chats[i].Until);
                 Color dark = new Color(0f, 0f, 0f, 0.45f);
-                Color lit = new Color(GhostTint.r * 0.45f, GhostTint.g * 0.45f, GhostTint.b * 0.55f, 0.75f);
+                Color lit = new Color(tint.r * 0.45f, tint.g * 0.45f, tint.b * 0.55f, 0.75f);
                 GUI.color = Color.Lerp(dark, lit, flash);
                 GUI.DrawTexture(new Rect(x - 6f * k, lineY - 2f * k, sz.x + 12f * k, sz.y + 2f * k), Texture2D.whiteTexture);
                 GUI.color = Color.white;
 
                 GUI.Label(new Rect(x, lineY, sz.x + 2f, sz.y), Chats[i].Text, st);
 
-                lineY -= 34f * k;
+                // 往上一行的间距看两条之间隔了多久：3 秒内紧挨着（一口气说的），3–7 秒空一点，7 秒以上空两倍 ——
+                // 连着说的话读起来是一段，隔了一会儿的是新的一句。
+                float gap = 0f;
+                for (int j = i - 1; j >= 0; j--)
+                {
+                    if (Time.time > Chats[j].Until) continue;
+                    gap = born - Chats[j].Born;
+                    break;
+                }
+                lineY -= (34f + ChatGapPadding(gap)) * k;
                 if (lineY < h * 0.5f) break;
             }
         }
+
+        /// <summary>两条聊天之间的额外间距（1080p 下的像素，再乘 k）：不到 3 秒 0，3–7 秒 12，7 秒以上 24。</summary>
+        private static float ChatGapPadding(float seconds) =>
+            seconds < 3f ? 0f : seconds < 7f ? 12f : 24f;
 
         /// <summary>
         /// 下水道相关提示，一次只说一句（最要紧的那句）：

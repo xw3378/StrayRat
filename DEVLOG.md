@@ -668,3 +668,24 @@ Add `## Stage Reflection NNN — title` only when you ask for one: Keep / Change
   - `SRMover`: a ghost's speed = rat sprint speed (cat speed × `sprintMultiplier` × `ratSprintVsCat` × `ghostSpeedMultiplier`, now 1; the prefab's 1.1 was changed to 1). Ghosts already couldn't sprint (the server refuses for caught rats). New `GhostFly`: the character controller is switched off, so walls, buildings, shelves and props don't block; no gravity; WASD flies horizontally; Space rises and Shift descends at `ghostVerticalSpeed` 0.6 × ghost speed. Limits on the street: map bounds x −26…120, z −40…30; never below the ground under the ghost (a downward ray that only counts surfaces under 0.3 m, so roads, pavements and shop floors count but car roofs, benches and rooftops don't); at most `ghostCeiling` 20 m (buildings are 16 m). In the sewer: inside the tunnel only (x 5…77, z ±2.6, floor to just under the ceiling). The street ground can't be passed through in either direction; manholes (E) still change level. When the rat stops being a ghost, collision and gravity come back.
   - `SRHud`: ghost help panel and key line now say WASD fly / Space up / Shift down, and E levers / manhole. "Q mark cheese" is removed from the key line (Q marking had already been removed from `SRRat`).
 - Result: Win/loss unchanged. Ghosts are faster, free-roaming scouts.
+
+## Interaction 053 — Ghosts look up and down; ghost chat goes to the rat, the cat or both
+
+- Date: 2026-12-11
+- Who asked: student
+- Request: A ghost rat can look in all directions, not only turn left and right. The ghost chooses whether a message goes to the rat, the cat or both.
+- What changed:
+  - `SRMover`: while a ghost holds right mouse, Mouse Y also tilts the view (`_pitch`, limited to ±80°), applied to the `eye` (camera) transform only; the body still turns only horizontally. Living rats and the cat are unchanged. When the rat stops being a ghost, the view levels again. Flying stays WASD (level) plus Space / Shift.
+  - `SRGame`: `ChatToRat` / `ChatToCat` / `ChatToBoth`. `ServerGhostMessage(sender, text, target)` sends the message to the sender plus the living rat, the cat, or both, and the `GhostMessageClientRpc` carries the target. `SRRat.SendGhostMessage` / its ServerRpc pass the target through.
+  - `SRHud`: the chat box gains a "SEND TO [RAT] [CAT] [BOTH]" row above the field (click, or Tab / Shift+Tab to cycle; the choice is remembered). The underline and selected button take the recipient's colour (rat = pale blue, cat = red, both = amber), with a grey placeholder ("MESSAGE THE CAT...") while empty and a key hint on the right. The Tab key is swallowed in OnGUI so the field keeps focus. Chat lines read "RAT B TO CAT: …" ("YOU TO …" for your own) in the recipient's colour. (The body font has no "→", so it says "TO".) The cat no longer filters out ghost chat; the server decides who gets it. The ghost help panel lists the T choice and the free camera.
+- Result: Win/loss unchanged. New ghost verb: talking to the cat, to bluff or misdirect it.
+
+## Interaction 054 — Ghost chat reads "GHOST:" for receivers; lines spaced by time between messages
+
+- Date: 2026-12-11
+- Who asked: student
+- Request: Other players should see a ghost's message as just "GHOST: …" in pale blue; the ghost itself keeps "YOU TO RAT / CAT / EVERYONE". Chat lines should be spaced by how long passed between messages: none under 3 s, a little at 3–6 s, twice that at 7–10 s. (Previewed and approved before implementation.)
+- What changed (`SRHud`):
+  - `PushChat`: on the sender's screen, "YOU TO <target>:  text" in the target's colour (rat pale blue, cat red, everyone amber). On every other screen, "GHOST:  text" in pale ghost blue, whoever it was sent to, so receivers can't tell who else got it and a bluff to the cat looks the same as an honest message.
+  - `DrawChatLog`: the step up to the next (older) line is 34 px + `ChatGapPadding(gap)`. The gap is the time between the two messages' arrivals: under 3 s → 0, 3–7 s → 12 px, 7 s or more → 24 px (at 1080p, scaled with the UI). The 6–7 s range, which the request left open, counts as the small gap. Lifetime (10 s), arrival flash and the 6-line limit are unchanged.
+- Result: no gameplay change.

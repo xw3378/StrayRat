@@ -610,7 +610,13 @@ namespace StrayRat
         /// 服务器：鬼魂发来一句话（请求走鬼魂自己的 SRRat ServerRpc，见 SRRat.SendGhostMessage）。
         /// 校验是不是鬼魂、裁剪长度，再广播给所有人。
         /// </summary>
-        public void ServerGhostMessage(ulong senderId, string text)
+        /// <summary>鬼魂聊天发给谁。</summary>
+        public const int ChatToRat = 0, ChatToCat = 1, ChatToBoth = 2;
+
+        public static string ChatTargetLabel(int target) =>
+            target == ChatToCat ? "CAT" : target == ChatToBoth ? "EVERYONE" : "RAT";
+
+        public void ServerGhostMessage(ulong senderId, string text, int target = ChatToRat)
         {
             if (!IsServer || !IsSpawned || _ended.Value || string.IsNullOrEmpty(text)) return;
 
@@ -621,15 +627,17 @@ namespace StrayRat
             SRRole sender = RoleObjectOf(senderId);
             if (sender == null || !sender.IsGhost) return;   // 只有死掉的老鼠能说话
 
-            // 只发给两只老鼠（发消息的鬼魂自己也看得到）；猫收不到。
-            var rats = new List<ulong>();
+            // 鬼魂选发给谁：RAT = 另一只老鼠，CAT = 猫，BOTH = 两个都发。发消息的鬼魂自己总能看到。
+            if (target < ChatToRat || target > ChatToBoth) target = ChatToRat;
+            bool toRat = target != ChatToCat, toCat = target != ChatToRat;
+            var to = new List<ulong> { senderId };
             foreach (SRRole role in FindObjectsOfType<SRRole>())
             {
-                if (role != null && role.IsSpawned && role.IsRat && !rats.Contains(role.OwnerClientId)) rats.Add(role.OwnerClientId);
+                if (role == null || !role.IsSpawned || role.OwnerClientId == senderId || to.Contains(role.OwnerClientId)) continue;
+                if ((role.IsRat && toRat) || (role.IsCat && toCat)) to.Add(role.OwnerClientId);
             }
-            if (!rats.Contains(senderId)) rats.Add(senderId);
-            GhostMessageClientRpc(sender.RoleLabel, text,
-                new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = rats } });
+            GhostMessageClientRpc(sender.RoleLabel, text, target,
+                new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = to } });
         }
 
         /// <summary>客户端：鬼魂按下标记键，把自己最近的奶酪位置告诉活着的老鼠。</summary>
@@ -1387,10 +1395,10 @@ namespace StrayRat
         }
 
         [ClientRpc]
-        private void GhostMessageClientRpc(string senderLabel, string text, ClientRpcParams rpcParams = default)
+        private void GhostMessageClientRpc(string senderLabel, string text, int target, ClientRpcParams rpcParams = default)
         {
             SRHud hud = SRHud.Instance;
-            if (hud != null) hud.PushChat(senderLabel, text);
+            if (hud != null) hud.PushChat(senderLabel, text, target);
         }
 
         [ClientRpc]

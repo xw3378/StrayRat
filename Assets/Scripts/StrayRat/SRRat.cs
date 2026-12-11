@@ -442,21 +442,21 @@ namespace StrayRat
         // 和吱声一样走自己（玩家对象）的 ServerRpc，不借 SRGame 场景对象：加入的客户端那边它没就绪时消息会丢。
 
         /// <summary>本机鬼魂发一句话（HUD 的输入框按 Enter 时调用）。</summary>
-        public void SendGhostMessage(string text)
+        public void SendGhostMessage(string text, int target = SRGame.ChatToRat)
         {
             if (!IsOwner || !IsSpawned || string.IsNullOrEmpty(text)) return;
             text = text.Trim();
             if (text.Length == 0) return;
             if (text.Length > 90) text = text.Substring(0, 90);
-            RequestGhostMessageServerRpc(text);
+            RequestGhostMessageServerRpc(text, target);
         }
 
         [ServerRpc]
-        private void RequestGhostMessageServerRpc(string text, ServerRpcParams rpcParams = default)
+        private void RequestGhostMessageServerRpc(string text, int target, ServerRpcParams rpcParams = default)
         {
             SRGame game = SRGame.Instance;
             if (game == null) { Debug.LogWarning("[SR] 鬼魂聊天：服务器上找不到 SRGame"); return; }
-            game.ServerGhostMessage(OwnerClientId, text);
+            game.ServerGhostMessage(OwnerClientId, text, target);
         }
 
         [ServerRpc]

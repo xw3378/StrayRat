@@ -130,6 +130,8 @@ namespace StrayRat
         private CharacterController _controller;
         private SRRole _role;
         private float _yaw;
+        private float _pitch;          // 只有鬼魂能抬头 / 低头；活着的老鼠和猫只转水平方向
+        private const float GhostPitchLimit = 80f;
         private float _verticalSpeed;
         private bool _lastSprint;
         private float _eyeHeight;
@@ -288,7 +290,17 @@ namespace StrayRat
                 float turn = isCat ? catTurnMultiplier : 1f;
                 _yaw += Input.GetAxis("Mouse X") * lookSensitivity * turn;
                 transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+
+                // 鬼魂：上下也能看（身体只转水平，抬头低头只转「眼睛」那台相机）。
+                if (_role != null && _role.IsGhost)
+                {
+                    _pitch = Mathf.Clamp(_pitch - Input.GetAxis("Mouse Y") * lookSensitivity, -GhostPitchLimit, GhostPitchLimit);
+                }
             }
+
+            // 不是鬼魂了（新回合）：视线回正。
+            if ((_role == null || !_role.IsGhost) && _pitch != 0f) _pitch = 0f;
+            if (eye != null) eye.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
 
             // 冲刺：只上报「想不想」，真正的判定在 SRRole 的服务器分支里。
             bool wantSprint = !typing && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
